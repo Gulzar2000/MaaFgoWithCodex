@@ -1,0 +1,190 @@
+"""Generate local Chaldea documents and run a single explicit batch."""
+from pathlib import Path
+import items
+import argparse, csv, json, itertools, subprocess, sys, hashlib
+
+BASE=Path(__file__).resolve().parent
+MAA=BASE/'runtime'
+CSV=BASE/'data/羁绊轮换.csv'
+CAT=BASE/'data/catalog.json'
+
+def plan(source):
+    catalog=json.loads(CAT.read_text(encoding='utf8'))
+    ces={}
+    for ce in catalog['ces']:
+        ces.setdefault(ce['name'],set()).add(ce['id'])
+    people={str(s['id']):s['name'] for s in catalog['servants']}
+    with source.open(encoding='utf-8-sig',newline='') as f:
+        rows=list(csv.DictReader(f))
+    end=0
+    result=[]
+    for (start,last),group in itertools.groupby(rows,lambda a:(int(a['起始局']),int(a['结束局']))):
+        group=sorted(group,key=lambda a:int(a['位置']))
+        if start!=end+1 or last<start or [a['位置'] for a in group]!=list('123456'):
+            raise ValueError(f'局次或槽位错误 {start}')
+        end=last
+        if len({items.tea_mode(a['茶壶']) for a in group})!=1: raise ValueError('同批茶壶设置冲突')
+        slots=[]; manual=[]; empty=[]
+        for a in group:
+            support=a['从者']=='助战'
+            if not support and people.get(a['从者ID'])!=a['从者']:
+                raise ValueError(a['从者']+' ID 不匹配')
+            grand=bool(a['冠位礼装'])
+            item={'svtId':0 if support else int(a['从者ID']),'grandSvt':grand}
+            if support: item['supportType']='friend'
+            name=a['普通礼装'].removesuffix(' · 满破')
+            if name and name!='其它五星':
+                ids=ces.get(name,set())
+                if len(ids)!=1: raise ValueError('礼装无法唯一匹配 '+name)
+                item['equip1']={'id':next(iter(ids)),'limitBreak':a['普通礼装'].endswith(' · 满破')}
+            if not grand and not support and not name:
+                empty.append(len(slots))
+            if grand or support or name=='其它五星' or a.get('战斗形象'):
+                manual.append([a[k] for k in ('位置','从者','普通礼装','冠位礼装','战斗形象')])
+            slots.append(item)
+        if sum(a['从者']=='助战' for a in group)!=1: raise ValueError('助战槽异常')
+        result.append(dict(start=start,end=end,count=end-start+1,empty=empty,manual=manual,ids=[a['从者ID'] for a in group],levels=items.milestones(group),tea=group[0]['茶壶'],
+            names=[a['从者'] for a in group],team=dict(onFieldSvts=slots[:3],backupSvts=slots[3:])))
+    if not result: raise ValueError('空计划')
+    return result
+
+def compatible(a,b):
+    return a['manual']==b['manual'] and a['ids'][:3]==b['ids'][:3]
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument('action',choices=['plan','check','inspect','form','run','teach','chain','dream'])
+    p.add_argument('--route')
+    p.add_argument('--step',choices=['loot','exit','quest','confirm','support'])
+    p.add_argument('--through',type=int)
+    p.add_argument('--csv',type=Path,default=CSV)
+    p.add_argument('--batch',type=int)
+    p.add_argument('--count',type=int)
+    p.add_argument('--dream-budget',type=int,default=0,help='同一次连续任务允许配置的梦火次数')
+    p.add_argument('--dry-run',action='store_true',help='仅校验喂梦火流程并点击取消，不消耗梦火')
+    p.add_argument('--slot',type=int,help='指定喂梦火槽位 1..6')
+    p.add_argument('--level',type=int,help='指定当前满羁绊等级 10..14')
+    p.add_argument('--name',type=str,help='干跑测试时覆盖目标从者名称')
+    args=p.parse_args()
+    if args.dream_budget and args.action!='chain': p.error('梦火预算仅用于 chain')
+    if args.dream_budget and args.count is not None: p.error('缩短局数的实验不允许按原计划喂梦火')
+    if args.dry_run and args.action!='dream': p.error('--dry-run 仅用于 dream')
+    if any(x is not None for x in (args.slot,args.level,args.name)) and args.action!='dream':
+        p.error('--slot/--level/--name 仅用于 dream')
+    if (args.slot is None)!=(args.level is None): p.error('--slot 和 --level 需同时指定')
+    if args.slot is not None and not 1<=args.slot<=6: p.error('--slot 需在 1..6')
+    if args.level is not None and not 10<=args.level<15: p.error('--level 需在 10..14')
+    if args.action=='teach':
+        import route
+        if not args.route or not args.step: p.error('指定 --route 和 --step')
+        return route.teach(args.route,args.step)
+    batches=plan(args.csv)
+    directory=BASE/'plans'/hashlib.sha256(json.dumps(batches,ensure_ascii=False).encode()).hexdigest()[:12]
+    directory.mkdir(parents=True,exist_ok=True)
+    for i,b in enumerate(batches,1):
+        (directory/f'{i:03}.json').write_text(json.dumps(b,ensure_ascii=False,indent=2),encoding='utf8')
+        if args.action=='plan': print(i,b['start'],b['end'],b['count'],*b['names'],'茶壶',items.tea_mode(b['tea']),'等级',b['levels'])
+    print(directory,flush=True)
+    if args.action=='plan': return
+    bridge=[str(MAA/'python/python.exe'),'-B','-X','utf8',str(BASE/'maa_bridge.py')]
+    if args.action=='check':
+        subprocess.run(bridge+['check',str(directory)],cwd=BASE,check=True,timeout=180)
+        return
+    if not args.batch or not 1<=args.batch<=len(batches): p.error('指定 --batch')
+    b=batches[args.batch-1]
+    count=b['count'] if args.count is None else args.count
+    if not 1<=count<=min(999,b['count']): p.error('次数超出批次')
+    import observer as o
+    if args.action=='inspect':
+        import io
+        buf=io.BytesIO()
+        o.frame().save(buf,format='PNG')
+        subprocess.run(bridge+['inspect',str(directory/f'{args.batch:03}.json')],input=buf.getvalue(),cwd=BASE,check=True,timeout=90)
+        return
+    import bbc
+    from bbc import state,execute,lock
+    mutex=lock()
+    if args.action=='dream':
+        if state()[0]!='idle' or not o.foreground(): raise RuntimeError('需要 BBC 空闲、游戏在前台队伍确认页')
+        path=directory/f'{args.batch:03}.json'
+        if args.slot is not None:
+            pos=args.slot-1
+            if args.name is not None:
+                targets=[{'slot':pos,'svt_id':'','name':args.name,'level':args.level}]
+            else:
+                if not b['ids'][pos]: p.error('指定槽位为助战，不可喂梦火')
+                targets=[{'slot':pos,'svt_id':b['ids'][pos],'name':b['names'][pos],'level':args.level}]
+        else:
+            targets=[
+                {'slot':pos,'svt_id':sid,'name':b['names'][pos],'level':b['levels'][sid]}
+                for pos,sid in enumerate(b['ids'])
+                if pos!=1 and sid and sid in b['levels']
+            ]
+            if not targets:
+                raise RuntimeError(f'第 {args.batch} 批没有需要喂梦火的从者（测试单槽请指定 --slot 和 --level）')
+        if not args.dry_run:
+            print('准备自动喂梦火并复核',targets,flush=True)
+            if input('确认执行自动喂梦火并复核请输入 DREAM > ')!='DREAM': return
+        cmd=bridge+['dream_fire',str(path),o.SERIAL,json.dumps(targets,ensure_ascii=False)]
+        if args.dry_run: cmd.append('--dry-run')
+        subprocess.run(cmd,cwd=BASE,check=True,timeout=300)
+        return
+    if args.action=='chain':
+        import route,datetime
+        if not args.route or not args.through or not args.batch<args.through<=len(batches):
+            p.error('指定 --route 和 --through 结束批次')
+        refs=route.load(args.route)
+        selected=batches[args.batch-1:args.through]
+        if not all(compatible(b,t) for t in selected): p.error('前排、冠位、助战、或形象要求变化，需分开运行')
+        counts=[t['count'] if args.count is None else args.count for t in selected]
+        if any(not 1<=n<=min(t['count'],999) for t,n in zip(selected,counts)): p.error('批次数量越界')
+        subprocess.run(bridge+['check',str(directory)],cwd=BASE,check=True,timeout=180)
+        segments=items.build_segments(selected,counts,args.dream_budget,allow_merge=(args.count is None),start_batch=args.batch)
+        print('各段执行计划',[(seg['batch_nums'],seg['count'],items.tea_mode(seg['batch']['tea']),seg['bbc_grants'],[f"{m['name']}(Lv.{m['level']})" for m in seg['post_feed']]) for seg in segments])
+        print('请核对原关卡、固定前排、三张冠位礼装、助战及 BBC 补体设置',b['manual'],b['tea'])
+        print('路线',args.route,'每段次数',[seg['count'] for seg in segments],'共',sum(seg['count'] for seg in segments),'次。仅验证普通礼装图标，无法证明满破。')
+        if input('确认开始连续实验请输入 CHAIN > ')!='CHAIN': return
+        log=directory/'history.jsonl'
+        def record(batch_ref,n,status,extra=None):
+            entry=[datetime.datetime.now().isoformat(),args.route,batch_ref,n,status]
+            if extra is not None: entry.append(extra)
+            with log.open('a',encoding='utf8') as f:
+                print(json.dumps(entry,ensure_ascii=False),file=f)
+        for seg_idx,seg in enumerate(segments):
+            if seg_idx>0:
+                prev_seg=segments[seg_idx-1]
+                if execute('dismiss')!=0: raise RuntimeError('无法关闭 BBC 完成弹窗')
+                route.advance(refs)
+                if state()[0]!='idle' or not o.foreground(): raise RuntimeError('游戏或 BBC 未就绪')
+                if prev_seg['post_feed']:
+                    prev_path=directory/f"{prev_seg['last_batch_num']:03}.json"
+                    if json.loads(prev_path.read_text(encoding='utf8'))!=batches[prev_seg['last_batch_num']-1]:
+                        raise RuntimeError('批次文件变化')
+                    record(prev_seg['batch_nums'],prev_seg['last_batch_num'],'dream_pending',prev_seg['post_feed'])
+                    subprocess.run(bridge+['dream_fire',str(prev_path),o.SERIAL,json.dumps(prev_seg['post_feed'],ensure_ascii=False)],cwd=BASE,check=True,timeout=300)
+                    record(prev_seg['batch_nums'],prev_seg['last_batch_num'],'dream_complete',prev_seg['post_feed'])
+            if state()[0]!='idle' or not o.foreground(): raise RuntimeError('游戏或 BBC 未就绪')
+            first_num=seg['first_batch_num']
+            path=directory/f'{first_num:03}.json'
+            if json.loads(path.read_text(encoding='utf8'))!=batches[first_num-1]: raise RuntimeError('批次文件变化')
+            subprocess.run(bridge+['form',str(path),o.SERIAL],cwd=BASE,check=True,timeout=300)
+            items.set_fire(bbc,seg['batch'],seg['bbc_grants'])
+            batch_ref=first_num if len(seg['batch_nums'])==1 else seg['batch_nums']
+            record(batch_ref,seg['count'],'pending')
+            if execute('run',seg['count'],43200)!=0: raise RuntimeError('BBC 未正常结束，禁止自动重跑')
+            record(batch_ref,seg['count'],'complete')
+        return
+    if state()[0]!='idle' or not o.foreground(): raise RuntimeError('需要 BBC 空闲、游戏在前台队伍确认页')
+    print('先人工核对冠位三礼装、助战、形象等未自动处理项，茶壶将按计划切换',b['manual'],b['tea'],flush=True)
+    path=directory/f'{args.batch:03}.json'
+    subprocess.run(bridge+['form',str(path),o.SERIAL],cwd=BASE,check=True,timeout=300)
+    if args.action=='run':
+        print('请核对游戏内队伍、满破状态、关卡、BBC 策略和体力设置。')
+        if input(f'确认启动 {count} 次请输入 RUN > ')!='RUN': return
+        subprocess.run(bridge+['verify',str(path),o.SERIAL],cwd=BASE,check=True,timeout=120)
+        items.set_fire(bbc,b,[0]*6)
+        sys.exit(execute('run',count,43200))
+
+if __name__=='__main__': main()
+
+

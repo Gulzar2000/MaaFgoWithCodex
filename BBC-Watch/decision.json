@@ -1,0 +1,1 @@
+{"type":"object","properties":{"action":{"type":"string","enum":["hold","retry_network"]},"reason":{"type":"string"},"next_step":{"type":"string"}},"required":["action","reason","next_step"],"additionalProperties":false}

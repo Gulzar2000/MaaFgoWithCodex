@@ -1,0 +1,37 @@
+{
+  "type": "object",
+  "properties": {
+    "action": {
+      "type": "string",
+      "enum": [
+        "hold"
+      ]
+    },
+    "reason": {
+      "type": "string"
+    },
+    "next_step": {
+      "type": "string"
+    },
+    "quest": {
+      "type": "string",
+      "enum": [
+        "gone",
+        "visible",
+        "unknown",
+        "in_progress"
+      ]
+    },
+    "lesson": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "action",
+    "reason",
+    "next_step",
+    "quest",
+    "lesson"
+  ],
+  "additionalProperties": false
+}

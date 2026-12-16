@@ -1,0 +1,10 @@
+runtime/
+data/羁绊轮换*.csv
+七树战/
+config/
+logs/
+debug/
+plans/
+routes/
+__pycache__/
+*.local.json

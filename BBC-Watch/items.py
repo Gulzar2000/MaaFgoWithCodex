@@ -1,0 +1,118 @@
+"""Consumable policy shared between planning and the two local runtimes."""
+import re
+
+def tea_mode(value):
+    if value in ('使用','开启'): return True
+    if value in ('','不使用','关闭'): return False
+    raise ValueError('未知茶壶选项 '+value)
+
+def milestones(rows):
+    levels={}
+    for a in rows:
+        value=a.get('本段到达等级','').strip()
+        if not value or a['从者']=='助战': continue
+        match=re.fullmatch(r'Lv\.\s*(\d+)',value)
+        if not match: raise ValueError('无法识别等级 '+value)
+        level=int(match[1])
+        if 10<=level<15: levels[a['从者ID']]=level
+    return levels
+
+def allowances(batches,counts,budget):
+    if budget<0 or len(counts)!=len(batches): raise ValueError('梦火预算或批次错误')
+    result=[]
+    for idx,b in enumerate(batches):
+        grants=[0]*6
+        if budget and counts[idx]==b['count']:
+            future={sid for later in batches[idx+1:] for sid in later['ids'] if sid}
+            for pos,sid in enumerate(b['ids']):
+                if sid in future and sid in b['levels']:
+                    grants[pos]=1
+        result.append(grants)
+    if sum(map(sum,result))>budget: raise ValueError('计划所需梦火超过本次预算，请缩短执行区间')
+    return result
+
+def same_setup(a,b):
+    return (
+        a['team']==b['team']
+        and a['empty']==b['empty']
+        and a['manual']==b['manual']
+        and tea_mode(a['tea'])==tea_mode(b['tea'])
+    )
+
+def build_segments(batches,counts,budget,allow_merge=True,start_batch=1):
+    if budget<0 or len(counts)!=len(batches): raise ValueError('梦火预算或批次错误')
+    per_batch_milestones=[]
+    for idx,b in enumerate(batches):
+        needed=[]
+        if budget and counts[idx]==b['count']:
+            future={sid for later in batches[idx+1:] for sid in later['ids'] if sid}
+            for pos,sid in enumerate(b['ids']):
+                if pos!=1 and sid and sid in future and sid in b['levels']:
+                    needed.append({
+                        'slot':pos,
+                        'svt_id':sid,
+                        'name':b['names'][pos],
+                        'level':b['levels'][sid],
+                    })
+        per_batch_milestones.append(needed)
+    if sum(len(x) for x in per_batch_milestones)>budget:
+        raise ValueError('计划所需梦火超过本次预算，请缩短执行区间')
+    segments=[]
+    for idx,b in enumerate(batches):
+        batch_num=start_batch+idx
+        needed=per_batch_milestones[idx]
+        if (
+            segments
+            and allow_merge
+            and budget>0
+            and segments[-1]['post_feed']
+            and counts[idx]==b['count']
+            and same_setup(segments[-1]['batch'],b)
+            and segments[-1]['count']+counts[idx]<=999
+        ):
+            seg=segments[-1]
+            seg['mid_milestones'].extend(seg['post_feed'])
+            seg['batch_nums'].append(batch_num)
+            seg['last_batch_num']=batch_num
+            seg['count']+=counts[idx]
+            seg['post_feed']=list(needed)
+            for m in needed:
+                seg['bbc_grants'][m['slot']]+=1
+        else:
+            grants=[0]*6
+            for m in needed:
+                grants[m['slot']]+=1
+            segments.append({
+                'batch_nums':[batch_num],
+                'first_batch_num':batch_num,
+                'last_batch_num':batch_num,
+                'batch':b,
+                'count':counts[idx],
+                'bbc_grants':grants,
+                'post_feed':list(needed),
+                'mid_milestones':[],
+            })
+    for seg in segments:
+        if any(g>5 for g in seg['bbc_grants']):
+            raise ValueError('单段梦火次数超过 BBC 上限')
+    return segments
+
+def set_fire(bbc,batch,values):
+    if len(values)!=6 or any(isinstance(x,bool) or not isinstance(x,int) or not 0<=x<=5 for x in values):
+        raise ValueError('梦火次数非法')
+    if batch['ids'].index('')!=1: raise RuntimeError('目前只标定了二号位助战')
+    s,_,h=bbc.state()
+    if s!='idle': raise RuntimeError('BBC 未空闲')
+    bbc.focus(h,'idle')
+    im=bbc.o.ImageGrab.grab(window=h).convert('RGB').resize((800,580))
+    # 3.95 expanded settings panel. Never click arrows or checkboxes.
+    for x in (338,439,490,540,591):
+        if min(im.getpixel((x+6,378)))<200: raise RuntimeError('请展开 BBC 梦火设置面板')
+    for i,x in enumerate((338,388,439,490,540,591)):
+        if i==1: continue
+        bbc.click(h,x,383)
+        old=bbc.read(h)
+        if not old.isdigit() or int(old)>5: raise RuntimeError('梦火输入框校验失败')
+        if old!=str(values[i]): bbc.put(h,str(values[i]))
+    print('BBC 梦火上限',values,flush=True)
+
