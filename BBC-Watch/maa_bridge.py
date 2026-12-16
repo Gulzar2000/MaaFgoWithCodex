@@ -36,7 +36,7 @@ print('loaded',res.custom_action_list)
 from types import SimpleNamespace
 def prepare(path):
     a=f.AutoFormationFromChaldea()
-    a.context=SimpleNamespace(get_node_data=lambda n:{'attach':{'resource_package':'cn'}},tasker=SimpleNamespace(stopping=False))
+    a.context=SimpleNamespace(get_node_data=lambda n:{'attach':{'resource_package':'cn'}},tasker=SimpleNamespace(stopping=False),run_recognition=lambda *args,**kwargs:None)
     a.auto_equip=True
     a._init_paths()
     data=f.fetch_share_data(str(path.resolve()))[0]
@@ -48,6 +48,14 @@ def prepare(path):
             raise ValueError('不可卸下此槽位礼装')
     a._load_equip_database()
     a._prepare_target_templates()
+    import grand
+    a.grands={}
+    for i,item in enumerate(data['team']['onFieldSvts']+data['team']['backupSvts']):
+        targets=item.get('grandTargets')
+        if targets and any(targets):
+            if len(targets)!=3 or not a.expected[i]['grand_svt'] or a.expected[i]['kind']!='LOCAL':
+                raise ValueError('冠位槽无效')
+            a.grands[i]=grand.Editor(a,targets)
     for e in a.expected:
         if e['kind']=='LOCAL' and not e['grand_svt'] and e['equip_id'] and e.get('equip_status')!='ready':
             raise ValueError((path.name,e['slot']+1,e['equip_id'],e.get('equip_status')))
@@ -75,7 +83,7 @@ def main():
         for file in paths: prepare(file)
         print('通过 MaaFgo 导入及模板预检',len(paths))
         return
-    if mode not in ('form','verify','inspect','dream_fire'): raise ValueError(mode)
+    if mode not in ('form','verify','inspect','dream_fire','grand'): raise ValueError(mode)
     a=prepare(path)
     if mode=='inspect':
         import cv2,numpy as np
@@ -88,12 +96,25 @@ def main():
             return
         print([(e['kind'],e['svt_id']) for e in a._detect_slots()])
         return
-    ctrl=AdbController(base/'runtime/BBchannel/dist/BBchannel64/airtest/core/android/static/adb/windows/adb.exe',sys.argv[3])
+    adb_path=base/'runtime/BBchannel/dist/BBchannel64/airtest/core/android/static/adb/windows/adb.exe'
+    serial=sys.argv[3]
+    matched=next((d for d in Toolkit.find_adb_devices() if d.address==serial),None)
+    if matched is None:
+        matched=next((d for d in Toolkit.find_adb_devices(adb_path) if d.address==serial),None)
+    if matched is not None:
+        ctrl=AdbController(adb_path,matched.address,matched.screencap_methods,matched.input_methods,matched.config)
+    else:
+        ctrl=AdbController(adb_path,serial)
     if not ctrl.post_connection().wait().succeeded: raise RuntimeError('ADB')
     if not ctrl.set_screenshot_target_short_side(720): raise RuntimeError('scale')
+    if not ctrl.post_screencap().wait().succeeded: raise RuntimeError('screencap')
     task=Tasker()
     if not task.bind(res,ctrl): raise RuntimeError('bind')
     a.controller=ctrl
+    def fresh():
+        if not ctrl.post_screencap().wait().succeeded: raise RuntimeError('截图失败')
+        return f._norm_img(ctrl.cached_image)
+    a._shot=fresh
     a.context.tasker=task
     a._init_scale()
     if not a._on_formation_confirm_page(): raise RuntimeError('需要队伍确认页')
@@ -118,16 +139,25 @@ def main():
             raise RuntimeError('请先手动设置正确的冠位和助战位置')
         f.AutoFormationFromChaldea._try_clear_formation=lambda self:'skipped'
         node='执行自动编队'
-        config={node:{'attach':{'chaldea_import_source':str(path.resolve()),'auto_equip':True,
+        config={node:{'attach':{'resource_package':'cn','chaldea_import_source':str(path.resolve()),'auto_equip':True,
             'equip_missing_policy':'skip','use_support_substitution':False},'next':[],'on_error':[]}}
         if not task.post_task(node,config).wait().succeeded: raise RuntimeError('编队失败')
-    verify(a)
+    if mode!='grand': verify(a)
+    for slot,editor in a.grands.items():
+        layout=a._detect_slots_stable()
+        if not layout or not a._matches(a.expected[slot],layout[slot]):
+            raise RuntimeError('冠位从者位置不符')
+        editor.run(slot,change=mode!='verify')
+    if mode=='grand':
+        if not a.grands: raise RuntimeError('没有指定自有冠位礼装')
+        return
+    if a.grands: verify(a)
     desired=tea_mode(json.loads(path.read_text(encoding='utf8'))['tea'])
     config={tea.CONFIG_NODE:{'attach':{'use_teapot':desired}}}
     if not task.post_task('原生战斗-校验茶壶',config).wait().succeeded:
         raise RuntimeError('茶壶状态未确认，禁止启动 BBC')
     if not a._on_formation_confirm_page(): raise RuntimeError('茶壶设置后未回到确认页')
     print('茶壶',desired)
-    print('从者和指定普通礼装图标通过。请人工复核冠位、助战、形象和满破。')
+    print('从者和指定礼装图标通过。请人工复核未指定项、助战、形象和普通礼装满破。')
 
 if __name__=='__main__': main()

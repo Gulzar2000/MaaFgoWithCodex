@@ -1,15 +1,15 @@
 """Windows BBC 3.95 and local ADB observations. Never restart the ADB server."""
 import ctypes as c
 from ctypes import wintypes as w
-import io, socket, re
+import io, os, socket, re
 from pathlib import Path
 from PIL import Image, ImageGrab, ImageChops, ImageStat
 import numpy as np
 
 ROOT = Path(__file__).resolve().parent/'runtime/BBchannel'
-ORIGINAL = Path(r'E:\game\BBchannel\dist\BBchannel64\BBchannel.exe')
+ORIGINAL = Path(os.environ.get('BBC_HOME',r'E:\game\BBchannel'))/'dist/BBchannel64/BBchannel.exe'
 EXE = ROOT / 'dist/BBchannel64/BBchannel.exe'
-SERIAL = '127.0.0.1:16384'
+SERIAL = os.environ.get('BBC_ADB_SERIAL','127.0.0.1:16384')
 u = c.windll.user32
 k = c.windll.kernel32
 u.SetProcessDPIAware()

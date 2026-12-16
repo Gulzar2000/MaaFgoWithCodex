@@ -47,7 +47,7 @@ def build_segments(batches,counts,budget,allow_merge=True,start_batch=1):
         if budget and counts[idx]==b['count']:
             future={sid for later in batches[idx+1:] for sid in later['ids'] if sid}
             for pos,sid in enumerate(b['ids']):
-                if pos!=1 and sid and sid in future and sid in b['levels']:
+                if sid and sid in future and sid in b['levels']:
                     needed.append({
                         'slot':pos,
                         'svt_id':sid,
@@ -100,16 +100,18 @@ def build_segments(batches,counts,budget,allow_merge=True,start_batch=1):
 def set_fire(bbc,batch,values):
     if len(values)!=6 or any(isinstance(x,bool) or not isinstance(x,int) or not 0<=x<=5 for x in values):
         raise ValueError('梦火次数非法')
-    if batch['ids'].index('')!=1: raise RuntimeError('目前只标定了二号位助战')
+    support=batch['ids'].index('')
+    if support not in (0,1) or values[support]: raise RuntimeError('仅支持第一或第二位助战且助战额度必须为零')
     s,_,h=bbc.state()
     if s!='idle': raise RuntimeError('BBC 未空闲')
     bbc.focus(h,'idle')
     im=bbc.o.ImageGrab.grab(window=h).convert('RGB').resize((800,580))
     # 3.95 expanded settings panel. Never click arrows or checkboxes.
-    for x in (338,439,490,540,591):
+    for i,x in enumerate((338,388,439,490,540,591)):
+        if i==support: continue
         if min(im.getpixel((x+6,378)))<200: raise RuntimeError('请展开 BBC 梦火设置面板')
     for i,x in enumerate((338,388,439,490,540,591)):
-        if i==1: continue
+        if i==support: continue
         bbc.click(h,x,383)
         old=bbc.read(h)
         if not old.isdigit() or int(old)>5: raise RuntimeError('梦火输入框校验失败')

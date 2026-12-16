@@ -7,12 +7,22 @@ BASE=Path(__file__).resolve().parent
 MAA=BASE/'runtime'
 CSV=BASE/'data/羁绊轮换.csv'
 CAT=BASE/'data/catalog.json'
+EQUIPS=BASE.parent/'agent/custom/equip_list.json'
 
 def plan(source):
     catalog=json.loads(CAT.read_text(encoding='utf8'))
     ces={}
     for ce in catalog['ces']:
         ces.setdefault(ce['name'],set()).add(ce['id'])
+    bond_ces={}
+    for ce in json.loads(EQUIPS.read_text(encoding='utf-8-sig'))['equips']:
+        bond_ces.setdefault(ce['name'],set()).add(int(ce['id']))
+    def target(value):
+        if not value or value=='其它五星': return None
+        name=value.removesuffix(' · 满破')
+        ids=ces.get(name,bond_ces.get(name,set()))
+        if len(ids)!=1: raise ValueError('冠位礼装无法唯一匹配 '+value)
+        return dict(id=next(iter(ids)),mlb=value.endswith(' · 满破'))
     people={str(s['id']):s['name'] for s in catalog['servants']}
     with source.open(encoding='utf-8-sig',newline='') as f:
         rows=list(csv.DictReader(f))
@@ -29,9 +39,11 @@ def plan(source):
             support=a['从者']=='助战'
             if not support and people.get(a['从者ID'])!=a['从者']:
                 raise ValueError(a['从者']+' ID 不匹配')
-            grand=bool(a['冠位礼装'])
+            grand=bool(a['冠位礼装'] or a.get('牵绊礼装'))
             item={'svtId':0 if support else int(a['从者ID']),'grandSvt':grand}
             if support: item['supportType']='friend'
+            if grand and not support:
+                item['grandTargets']=[target(a.get(k)) for k in ('普通礼装','牵绊礼装','冠位礼装')]
             name=a['普通礼装'].removesuffix(' · 满破')
             if name and name!='其它五星':
                 ids=ces.get(name,set())
@@ -53,8 +65,11 @@ def compatible(a,b):
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument('action',choices=['plan','check','inspect','form','run','teach','chain','dream'])
+    p.add_argument('action',choices=['plan','check','inspect','form','run','teach','chain','dream','grand','reenter'])
+    p.add_argument('--blue-budget',type=int,default=0,help='本次重进共允许使用的青铜果实数，不含 BBC 批内补体')
+    p.add_argument('--copper-budget',type=int,default=0,help='重进赤铜果实总数，每个 10 AP')
     p.add_argument('--route')
+    p.add_argument('--resume-loot',action='store_true',help='仅从起始批已完成、BBC 已空闲的战利品页继续，跳过起始批')
     p.add_argument('--step',choices=['loot','exit','quest','confirm','support'])
     p.add_argument('--through',type=int)
     p.add_argument('--csv',type=Path,default=CSV)
@@ -66,6 +81,15 @@ def main():
     p.add_argument('--level',type=int,help='指定当前满羁绊等级 10..14')
     p.add_argument('--name',type=str,help='干跑测试时覆盖目标从者名称')
     args=p.parse_args()
+    if args.resume_loot and (args.action!='chain' or args.dream_budget):
+        p.error('战利品续接仅用于未配置梦火的 chain')
+    if args.copper_budget<0 or (args.copper_budget and (args.blue_budget or args.action not in ('chain','reenter'))):
+        p.error('仅 chain/reenter 可指定非负赤铜果实额度，不可混用蓝苹果')
+    fruit='copper' if args.copper_budget else 'blue'
+    amount=args.copper_budget or args.blue_budget
+    fruit_name='赤铜果实' if args.copper_budget else '青铜果实'
+    if args.blue_budget<0 or (args.blue_budget and args.action not in ('chain','reenter')):
+        p.error('蓝苹果预算仅用于 chain 或 reenter，且不得为负')
     if args.dream_budget and args.action!='chain': p.error('梦火预算仅用于 chain')
     if args.dream_budget and args.count is not None: p.error('缩短局数的实验不允许按原计划喂梦火')
     if args.dry_run and args.action!='dream': p.error('--dry-run 仅用于 dream')
@@ -78,6 +102,17 @@ def main():
         import route
         if not args.route or not args.step: p.error('指定 --route 和 --step')
         return route.teach(args.route,args.step)
+    if args.action=='reenter':
+        import bbc,route,refill,datetime
+        if not args.route: p.error('请用 --route 指定录制的原关卡')
+        refs=route.load(args.route)
+        mutex=bbc.lock()
+        if input(f'从列表重进 {args.route}，允许{fruit_name} {amount} 个，不开战。输入 ENTER > ')!='ENTER': return
+        def log_refill(event,left):
+            with (route.directory(args.route)/'refill.jsonl').open('a',encoding='utf8') as f:
+                print(json.dumps([datetime.datetime.now().isoformat(),event,left]),file=f)
+        route.advance(refs,refill.Budget(amount,kind=fruit),log_refill,start='quest')
+        return
     batches=plan(args.csv)
     directory=BASE/'plans'/hashlib.sha256(json.dumps(batches,ensure_ascii=False).encode()).hexdigest()[:12]
     directory.mkdir(parents=True,exist_ok=True)
@@ -118,7 +153,7 @@ def main():
             targets=[
                 {'slot':pos,'svt_id':sid,'name':b['names'][pos],'level':b['levels'][sid]}
                 for pos,sid in enumerate(b['ids'])
-                if pos!=1 and sid and sid in b['levels']
+                if sid and sid in b['levels']
             ]
             if not targets:
                 raise RuntimeError(f'第 {args.batch} 批没有需要喂梦火的从者（测试单槽请指定 --slot 和 --level）')
@@ -130,7 +165,9 @@ def main():
         subprocess.run(cmd,cwd=BASE,check=True,timeout=300)
         return
     if args.action=='chain':
-        import route,datetime
+        import route,datetime,refill
+        budget=refill.Budget(amount,kind=fruit)
+        print('跨批重进总预算',fruit_name,budget.remaining,'每次最多 1 个。BBC 批内补体另计。')
         if not args.route or not args.through or not args.batch<args.through<=len(batches):
             p.error('指定 --route 和 --through 结束批次')
         refs=route.load(args.route)
@@ -140,21 +177,31 @@ def main():
         if any(not 1<=n<=min(t['count'],999) for t,n in zip(selected,counts)): p.error('批次数量越界')
         subprocess.run(bridge+['check',str(directory)],cwd=BASE,check=True,timeout=180)
         segments=items.build_segments(selected,counts,args.dream_budget,allow_merge=(args.count is None),start_batch=args.batch)
+        log=directory/'history.jsonl'
+        if args.resume_loot:
+            last=json.loads(log.read_text(encoding='utf8').splitlines()[-1])
+            if last[1:]!=[args.route,args.batch,counts[0],'complete'] or state()[0]!='idle' or not route.matches(o.frame(),'loot',refs):
+                raise RuntimeError('战利品页、BBC 或最近完成记录不符')
+            print('跳过已完成批',args.batch,'剩余局数',sum(counts[1:]))
         print('各段执行计划',[(seg['batch_nums'],seg['count'],items.tea_mode(seg['batch']['tea']),seg['bbc_grants'],[f"{m['name']}(Lv.{m['level']})" for m in seg['post_feed']]) for seg in segments])
         print('请核对原关卡、固定前排、三张冠位礼装、助战及 BBC 补体设置',b['manual'],b['tea'])
         print('路线',args.route,'每段次数',[seg['count'] for seg in segments],'共',sum(seg['count'] for seg in segments),'次。仅验证普通礼装图标，无法证明满破。')
         if input('确认开始连续实验请输入 CHAIN > ')!='CHAIN': return
-        log=directory/'history.jsonl'
         def record(batch_ref,n,status,extra=None):
             entry=[datetime.datetime.now().isoformat(),args.route,batch_ref,n,status]
             if extra is not None: entry.append(extra)
             with log.open('a',encoding='utf8') as f:
                 print(json.dumps(entry,ensure_ascii=False),file=f)
         for seg_idx,seg in enumerate(segments):
+            if args.resume_loot and seg_idx==0: continue
             if seg_idx>0:
                 prev_seg=segments[seg_idx-1]
-                if execute('dismiss')!=0: raise RuntimeError('无法关闭 BBC 完成弹窗')
-                route.advance(refs)
+                if args.resume_loot and seg_idx==1:
+                    record(args.batch,counts[0],'resume_loot')
+                elif execute('dismiss')!=0: raise RuntimeError('无法关闭 BBC 完成弹窗')
+                def log_refill(event,left):
+                    record(prev_seg['batch_nums'],prev_seg['last_batch_num'],event,{'remaining':left})
+                route.advance(refs,budget,log_refill)
                 if state()[0]!='idle' or not o.foreground(): raise RuntimeError('游戏或 BBC 未就绪')
                 if prev_seg['post_feed']:
                     prev_path=directory/f"{prev_seg['last_batch_num']:03}.json"
@@ -175,7 +222,9 @@ def main():
             record(batch_ref,seg['count'],'complete')
         return
     if state()[0]!='idle' or not o.foreground(): raise RuntimeError('需要 BBC 空闲、游戏在前台队伍确认页')
-    print('先人工核对冠位三礼装、助战、形象等未自动处理项，茶壶将按计划切换',b['manual'],b['tea'],flush=True)
+    if args.action=='grand':
+        return subprocess.run(bridge+['grand',str(directory/f'{args.batch:03}.json'),o.SERIAL],cwd=BASE,check=True,timeout=200)
+    print('请核对未指定礼装、助战、形象，茶壶将按计划切换',b['manual'],b['tea'],flush=True)
     path=directory/f'{args.batch:03}.json'
     subprocess.run(bridge+['form',str(path),o.SERIAL],cwd=BASE,check=True,timeout=300)
     if args.action=='run':

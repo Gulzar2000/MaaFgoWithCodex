@@ -1,0 +1,31 @@
+# MaaFgoWithCodex 接手指南
+
+本仓库在 MaaFgo 基础上增加了 Windows 简中服的 BBchannel 轮换和异常值守。处理轮换任务时从 [快速开始](BBC-Watch/快速开始.md)、[实测记录](BBC-Watch/交接文档.md) 和 [命令说明](BBC-Watch/命令行与换队.md) 入手。下列命令在仓库内的 `BBC-Watch` 目录执行。
+
+## 先确认现场
+
+- 先看 Git 状态。仓库根目录的 `agent/custom` 与 `assets/resource` 提供编队逻辑和素材。运行环境由本机安装脚本复制。核对正在控制的仓库、模拟器序列号和 BBC 实例，避免操作旧副本。
+- 对代码审查和离线测试，使用下方命令。实机前按用户本次指示核对关卡、队伍、局数、补体与梦火额度。历史记录里的额度已经用完，不沿用。单独核对 BBC 自己的补体、自动关机和技能策略。
+- 每次异常只读取本次需要的日志和截图。记录可复用经验时，写明复现条件、观察结果、处理方式和未验证边界。私人截图、策略、轮换表、设备配置、日志和运行环境留在本地。
+
+## 离线回归
+
+```powershell
+.\rotation.cmd plan --csv .\data\example.csv
+.\rotation.cmd check --csv .\data\example.csv
+.\runtime\python\python.exe -X utf8 -m unittest -v
+```
+
+示例只用于导入和素材预检。Win32 弹窗测试需要可见桌面，原始 26 批回归样本不随仓库分发。检查跳过原因。单测通过不能替代实机验收。
+
+## 查代码和排障
+
+| 入口 | 职责 |
+| --- | --- |
+| `rotation.py`、`items.py` | CSV 校验、批次合并、消耗额度、串行执行和历史记录 |
+| `bbc.py`、`observer.py` | BBC 窗口、次数回读、完成弹窗、ADB 前台与截图 |
+| `route.py`、`refill.py` | 退出、原关重进、指定果实与数量复核、助战选择 |
+| `maa_bridge.py`、`grand.py`、`dream_fire.py` | Maa 编队、茶壶、冠位礼装、跨批梦火 |
+| `watch.py`、`incident.py`、`raid.py` | 独立异常监控和诊断。不要与 chain 同时控制桌面 |
+
+检查 `plans/<摘要>/history.jsonl` 和 `.\bbc.cmd status`。遇到 pending 先查实际现场，不自动重跑、重复补体或重复喂梦火。只有日志末条与起始批 complete 一致、BBC 空闲且画面匹配战利品页时才考虑 `--resume-loot`，详见快速开始。原关消失或身份不明时保留现场，由用户决定下一个目标。不同活动需重新采图。

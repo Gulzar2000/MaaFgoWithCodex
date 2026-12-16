@@ -122,8 +122,13 @@ def execute(action,count=None,timeout=43200):
         for d in o.windows():
             if o.pid(d)==o.pid(h) and o.title(d).startswith('脚本停止') and o.classify(o.dialog_text(d))=='complete':
                 u.PostMessageW(d,16,0,0)
-                time.sleep(.6)
-                if state()[0]=='idle': return 0
+                until=time.monotonic()+8
+                while time.monotonic()<until:
+                    time.sleep(.3)
+                    status,_,current=state()
+                    if current==h and status=='idle': return 0
+                    if current not in (None,h) or status not in ('complete','running','unknown'): break
+                break
         raise RuntimeError('未确认返回空闲')
     if action=='stop':
         focus(h,'running')
@@ -146,17 +151,24 @@ def execute(action,count=None,timeout=43200):
     print('count',count,flush=True)
     if action=='set': return 0
     if not o.foreground(): raise RuntimeError('指定模拟器未显示 FGO')
-    if json_read_shutdown(): raise RuntimeError('BBC 配置启用了关机')
+    if json_read_shutdown(h): raise RuntimeError('BBC 配置启用了关机')
     if read(h)!=str(count): raise RuntimeError('次数改变')
     click(h,387,515)
-    time.sleep(.6)
-    result=state()
+    end=time.monotonic()+5
+    while True:
+        time.sleep(.3)
+        result=state()
+        if result[0]!='idle' or result[2]!=h or time.monotonic()>=end: break
     report(*result)
     if result[0]!='running' or result[2]!=h: return 2
     return wait(h,timeout) if action=='run' else 0
 
-def json_read_shutdown():
-    return int(json.loads((o.ROOT/'UIsettings.json').read_text(encoding='utf-8-sig'))['shutdown'])
+def json_read_shutdown(h):
+    exe=o.executable(o.pid(h))
+    if exe not in (o.ORIGINAL,o.EXE):
+        raise RuntimeError('BBC 实例发生变化')
+    path=exe.parents[2]/'UIsettings.json'
+    return int(json.loads(path.read_text(encoding='utf-8-sig'))['shutdown'])
 
 def main():
     p=argparse.ArgumentParser()

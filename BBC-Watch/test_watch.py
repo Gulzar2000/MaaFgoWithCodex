@@ -12,7 +12,8 @@ args=SimpleNamespace(hours=1,progress=600,still=180,image=False,local=False,retr
 
 class Tests(unittest.TestCase):
     def test_modal(self):
-        other=next(h for h in o.windows() if o.u.IsWindowVisible(h))
+        other=next((h for h in o.windows() if o.u.IsWindowVisible(h)),None)
+        if not other: self.skipTest('实窗测试需要可见桌面')
         # Use actual Win32 dialogs in the test process. Close only our own test windows.
         for body,expected in [(OK,'complete'),(BAD,'disconnected'),(OK+'异常','halt')]:
             name='脚本停止！(BBC Watch test)'

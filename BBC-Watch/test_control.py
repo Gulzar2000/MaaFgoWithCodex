@@ -5,6 +5,14 @@ import bbc, route, rotation
 from pathlib import Path
 
 class ControlTests(unittest.TestCase):
+    def test_delayed_idle(self):
+        states=[('complete','',42),('running','',42),('unknown','',None),('idle','',42)]
+        with patch.object(bbc,'state',side_effect=states),patch.object(bbc,'o') as obs,patch.object(bbc,'u') as ui,patch.object(bbc.time,'sleep'):
+            obs.windows.return_value=[123]
+            obs.title.return_value='脚本停止'
+            obs.classify.return_value='complete'
+            self.assertEqual(bbc.execute('dismiss'),0)
+            ui.PostMessageW.assert_called_once_with(123,16,0,0)
     def test_cli(self):
         with patch.object(bbc,'state',return_value=('idle','',42)),patch.object(bbc,'click') as tap:
             for n in [0,-1,1000,None]:
@@ -40,6 +48,14 @@ class ControlTests(unittest.TestCase):
                 rotation.main()
                 self.assertEqual([x.args for x in run.call_args_list],[('run',2,43200),('dismiss',),('run',2,43200)])
                 nav.assert_called_once()
+                history=next((Path(d)/'plans').glob('*/history.jsonl'))
+                lines=history.read_text(encoding='utf8').splitlines()
+                history.write_text('\n'.join(lines[:2])+'\n',encoding='utf8')
+                run.reset_mock()
+                with patch.object(sys,'argv',sys.argv+['--resume-loot']),patch.object(route,'matches',return_value=True),patch.object(route.o,'frame'):
+                    rotation.main()
+                    self.assertEqual([x.args for x in run.call_args_list],[('run',2,43200)])
+                    with self.assertRaises(RuntimeError): rotation.main()
                 run.reset_mock()
                 run.return_value=2
                 with self.assertRaises(RuntimeError): rotation.main()

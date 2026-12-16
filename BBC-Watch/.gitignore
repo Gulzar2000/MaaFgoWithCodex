@@ -1,5 +1,6 @@
 runtime/
-data/羁绊轮换*.csv
+data/*.csv
+!data/example.csv
 七树战/
 config/
 logs/

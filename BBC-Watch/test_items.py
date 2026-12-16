@@ -51,7 +51,10 @@ class ItemTests(unittest.TestCase):
         self.assertEqual(len(segs_cap[0]['post_feed']),1)
         with self.assertRaises(ValueError): build_segments([b1,b2,b3,b4],[50,50,50,50],budget=1)
     def test_real_csv_segments(self):
+        import hashlib
         if not rotation.CSV.exists(): self.skipTest('本地数据表 data/羁绊轮换.csv 未提供')
+        if hashlib.sha256(rotation.CSV.read_bytes()).hexdigest()!='97e0f3076e2301f44ebd465b64f374d7bd7731b921f77c17ada075ed1af4bc23':
+            self.skipTest('仅用于原始 26 批回归样本')
         bs=rotation.plan(rotation.CSV)
         segs=build_segments(bs,[b['count'] for b in bs],budget=5)
         self.assertEqual(len(segs),23)

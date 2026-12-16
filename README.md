@@ -1,4 +1,7 @@
 <!-- markdownlint-disable MD033 MD041 -->
+
+**MaaFgoWithCodex 分支** · [BBC-Watch 轮换与值守](BBC-Watch/快速开始.md) · [Agent 接手指南](AGENTS.md) · [实测与已知限制](BBC-Watch/交接文档.md)
+
 <div align="center">
 
 <img alt="LOGO" src="https://raw.githubusercontent.com/xlxyvergil/MaaFgo/main/1.png" width="256" height="256" />

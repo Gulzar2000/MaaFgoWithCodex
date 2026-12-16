@@ -1,6 +1,7 @@
 """Local reference matching for the CN 16:9 Grand Duel layout. No general map fallback."""
 from pathlib import Path
-import time,json
+import time
+import refill
 from PIL import Image,ImageChops,ImageStat
 import observer as o
 
@@ -11,7 +12,7 @@ STEPS={
  'exit': ([(280,61,648,126),(235,404,408,439),(535,404,695,439)],(320,424)),
  'quest': ([(454,117,720,206),(724,117,883,160)],(658,166)),
  'confirm': ([(288,58,665,104),(510,384,715,436)],(609,412)),
- 'support': ([(748,2,926,55),(35,146,153,269),(159,163,274,268),(295,208,552,268)],(424,224)),
+ 'support': ([(748,2,926,55),(35,146,153,269),(159,166,275,267),(296,211,501,262)],(424,224)),
 }
 BASE=Path(__file__).resolve().parent/'routes'
 
@@ -37,7 +38,7 @@ def teach(name,step):
         y+=crop.height
     preview.save(path/f'{step}-preview.png')
     print('检查裁剪图确实含对应页面标识、目标名称和按钮后再保存',path/f'{step}-preview.png')
-    if step=='quest': print('仅支持剑冠Ⅶ处于列表最下方、该关卡在画面上部的实测布局')
+    if step=='quest': print('请检查关卡全名与难度，当前支持画面上部的冠位战布局')
     if input('确认这是指定目标且布局正确，输入 SAVE > ')!='SAVE': return
     for i,rect in enumerate(rects): im.crop(rect).save(path/f'{step}-{i}.png')
 
@@ -49,35 +50,106 @@ def load(name):
         for i,rect in enumerate(rects):
             with Image.open(path/f'{step}-{i}.png') as im:
                 refs[step].append(im.convert('RGB'))
+                l,t,r,b=rect
+                if im.size!=(r-l,b-t): raise ValueError(f'{step} 参考图尺寸变化，需重新录制')
     return refs
 
-def matches(im,step,refs):
+def matches(im,step,refs,offset=0):
     frame=normalized(im)
     rects=STEPS[step][0]
     if len(rects)!=len(refs[step]): return False
-    for rect,ref in zip(rects,refs[step]):
+    for i,(rect,ref) in enumerate(zip(rects,refs[step])):
+        if step=='support' and i:
+            l,t,r,b=rect
+            rect=l,t+offset,r,b+offset
+        if ref.size!=(rect[2]-rect[0],rect[3]-rect[1]): return False
         delta=ImageChops.difference(frame.crop(rect),ref)
+        if step=='quest':
+            # Keep the complete name and numeral across both crops. AP color,
+            # inventory, animated reward and clear counter can change.
+            delta=delta.crop((0,0,ref.width,39 if i==0 else 31))
         if max(ImageStat.Stat(delta).mean)>5: return False
         # A different Roman numeral can occupy only a few pixels.
         if step in ('quest','confirm') and sum(delta.convert('L').histogram()[65:])>22: return False
     return True
 
-def advance(refs):
-    for step,(_,tap) in STEPS.items():
+def target(im,step,refs):
+    x,y=STEPS[step][1]
+    if step!='support': return (x,y) if matches(im,step,refs) else None
+    import cv2,numpy as np
+    frame=normalized(im)
+    if not support_page(frame,refs): return None
+    # Locate portrait at any fully visible row, then check all three cards,
+    # servant name and NP in that same row. No fallback to a different unit.
+    l,t,r,b=STEPS['support'][0][1]
+    strip=np.asarray(frame.crop((l,136,r,519)))
+    scores=cv2.matchTemplate(strip,np.asarray(refs['support'][1]),cv2.TM_SQDIFF)
+    for row in scores[:,0].argsort()[:4]:
+        dy=int(row)+136-t
+        if matches(frame,step,refs,dy): return x,y+dy
+    return None
+
+def support_page(frame,refs):
+    header=frame.crop(STEPS['support'][0][0])
+    return max(ImageStat.Stat(ImageChops.difference(header,refs['support'][0])).mean)<=5
+
+def formation(im):
+    import cv2,numpy as np
+    frame=np.asarray(im.convert('RGB').resize((1280,720)))
+    for name,x in [('配置变更',194),('开始任务',1101)]:
+        with Image.open(BASE.parent.parent/'assets/resource/cn/image/battle'/f'{name}.png') as file:
+            template=np.asarray(file.convert('RGB'))
+        region=frame[632:720,x-15:x+template.shape[1]+15]
+        if cv2.matchTemplate(region,template,cv2.TM_CCOEFF_NORMED).max()<.85: return False
+    return True
+
+def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=False):
+    budget=budget if budget is not None else refill.Budget()
+    if budget.pending: raise RuntimeError('上次补体结果不明')
+    if budget.remaining and record is None: raise ValueError('缺少补体记录')
+    if start not in ('loot','quest'): raise ValueError(start)
+    for step in list(STEPS)[list(STEPS).index(start):]:
         until=time.monotonic()+25
+        scrolls=0
         while time.monotonic()<until:
             im=o.frame()
-            if matches(im,step,refs):
+            selected=target(im,step,refs)
+            if step=='support' and not selected and support_page(normalized(im),refs):
+                time.sleep(.6)
+                fresh=o.frame()
+                if target(fresh,step,refs) or not support_page(normalized(fresh),refs): continue
+                if scrolls>=5: raise RuntimeError('助战列表未找到指定从者与礼装，保留现场')
+                refill.guard()
+                x=fresh.width//2
+                o.adb(f'shell:input swipe {x} {round(fresh.height*.81)} {x} {round(fresh.height*.5)} 620')
+                scrolls+=1
+                time.sleep(1.2)
+                continue
+            if step=='confirm' and not selected and refill.seen(im,'header'):
+                budget.refill(record)
+                until=time.monotonic()+25
+                continue
+            if selected:
                 time.sleep(.45)
                 fresh=o.frame()
-                if im.size==fresh.size and matches(fresh,step,refs):
-                    if not o.foreground() or o.observe()[0]!='alive': raise RuntimeError('前台或BBC变化')
-                    if o.button(o.observe()[2])[0]!='idle': raise RuntimeError('BBC 未空闲')
-                    x,y=tap
+                if im.size==fresh.size and target(fresh,step,refs)==selected:
+                    refill.guard()
+                    if step=='confirm':
+                        budget.finish(record)
+                        if stop_before_confirm: return
+                    x,y=selected
                     o.adb(f'shell:input tap {round(x*im.width/932)} {round(y*im.height/524)}')
                     time.sleep(1.4)
                     break
             time.sleep(.7)
         else:
             raise RuntimeError(f'{step} 未匹配，停留现场。请手动核对关卡或助战，不自动选择其他目标')
+    until=time.monotonic()+18
+    while time.monotonic()<until:
+        if formation(o.frame()):
+            refill.guard()
+            print('重进已到队伍确认页，本次累计使用',budget.kind,budget.used)
+            return
+        time.sleep(.6)
+    raise RuntimeError('选助战后未回到队伍确认页，停止')
 
