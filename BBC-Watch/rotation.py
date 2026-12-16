@@ -63,6 +63,16 @@ def plan(source):
 def compatible(a,b):
     return a['manual']==b['manual'] and a['ids'][:3]==b['ids'][:3]
 
+def _ai_recover(record,batch_ref,batch_num,ctx,label):
+    import recovery
+    record(batch_ref,batch_num,'ai_recover_start',{'label':label,'event':ctx.event})
+    res=recovery.recover(ctx)
+    if not res.recovered:
+        record(batch_ref,batch_num,'ai_recover_fail',{'label':label,'status':res.status,'reason':res.reason})
+        raise RuntimeError(f'AI 恢复中止({res.status}): {res.reason}')
+    record(batch_ref,batch_num,'ai_recover_ok',{'label':label,'steps':res.steps,'remaining_runs':res.remaining_runs})
+    return res
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('action',choices=['plan','check','inspect','form','run','teach','chain','dream','grand','reenter'])
@@ -80,7 +90,14 @@ def main():
     p.add_argument('--slot',type=int,help='指定喂梦火槽位 1..6')
     p.add_argument('--level',type=int,help='指定当前满羁绊等级 10..14')
     p.add_argument('--name',type=str,help='干跑测试时覆盖目标从者名称')
+    p.add_argument('--ai-recover',action='store_true',help='chain 模式启用 Codex 闭环恢复与续跑')
+    p.add_argument('--ai-model',type=str,default=None,help='指定 AI 恢复模型（默认 gpt-6.3-astra）')
+    p.add_argument('--max-recoveries',type=int,default=3,help='每段允许的最大 AI 自动恢复次数')
+    p.add_argument('--still',type=int,default=180,help='AI 监控静止阈值秒数')
+    p.add_argument('--progress',type=int,default=600,help='AI 监控次数无变化阈值秒数')
     args=p.parse_args()
+    if args.ai_recover and args.action!='chain': p.error('--ai-recover 仅用于 chain')
+    if args.max_recoveries<1 or args.max_recoveries>20: p.error('--max-recoveries 需在 1..20')
     if args.resume_loot and (args.action!='chain' or args.dream_budget):
         p.error('战利品续接仅用于未配置梦火的 chain')
     if args.copper_budget<0 or (args.copper_budget and (args.blue_budget or args.action not in ('chain','reenter'))):
@@ -198,10 +215,21 @@ def main():
                 prev_seg=segments[seg_idx-1]
                 if args.resume_loot and seg_idx==1:
                     record(args.batch,counts[0],'resume_loot')
-                elif execute('dismiss')!=0: raise RuntimeError('无法关闭 BBC 完成弹窗')
+                elif execute('dismiss')!=0:
+                    if not args.ai_recover or not bbc.dismiss_stop_dialog():
+                        raise RuntimeError('无法关闭 BBC 完成弹窗')
                 def log_refill(event,left):
                     record(prev_seg['batch_nums'],prev_seg['last_batch_num'],event,{'remaining':left})
-                route.advance(refs,budget,log_refill)
+                try:
+                    route.advance(refs,budget,log_refill)
+                except Exception as exc:
+                    if not args.ai_recover: raise
+                    import recovery
+                    _ai_recover(record,prev_seg['batch_nums'],prev_seg['last_batch_num'],recovery.RecoveryContext(
+                        mode='chain',event='route_advance_failed',detail=str(exc)[:200],quest_hint=args.route,
+                        route_name=args.route,route_refs=refs,fruit_budget=budget,log_refill=log_refill,
+                        expect_bbc_running=False,model=args.ai_model or recovery.DEFAULT_MODEL,bridge_cmd=bridge,
+                    ),'route')
                 if state()[0]!='idle' or not o.foreground(): raise RuntimeError('游戏或 BBC 未就绪')
                 if prev_seg['post_feed']:
                     prev_path=directory/f"{prev_seg['last_batch_num']:03}.json"
@@ -212,13 +240,58 @@ def main():
                     record(prev_seg['batch_nums'],prev_seg['last_batch_num'],'dream_complete',prev_seg['post_feed'])
             if state()[0]!='idle' or not o.foreground(): raise RuntimeError('游戏或 BBC 未就绪')
             first_num=seg['first_batch_num']
+            batch_ref=first_num if len(seg['batch_nums'])==1 else seg['batch_nums']
+            def seg_log_refill(event,left):
+                record(batch_ref,first_num,event,{'remaining':left})
             path=directory/f'{first_num:03}.json'
             if json.loads(path.read_text(encoding='utf8'))!=batches[first_num-1]: raise RuntimeError('批次文件变化')
-            subprocess.run(bridge+['form',str(path),o.SERIAL],cwd=BASE,check=True,timeout=300)
+            try:
+                subprocess.run(bridge+['form',str(path),o.SERIAL],cwd=BASE,check=True,timeout=300)
+            except Exception as exc:
+                if not args.ai_recover: raise
+                import recovery
+                _ai_recover(record,batch_ref,first_num,recovery.RecoveryContext(
+                    mode='chain',event='form_failed',detail=str(exc)[:200],quest_hint=args.route,
+                    route_name=args.route,route_refs=refs,batch_path=path,fruit_budget=budget,
+                    log_refill=seg_log_refill,expect_bbc_running=False,
+                    model=args.ai_model or recovery.DEFAULT_MODEL,bridge_cmd=bridge,
+                ),'form')
+                subprocess.run(bridge+['form',str(path),o.SERIAL],cwd=BASE,check=True,timeout=300)
             items.set_fire(bbc,seg['batch'],seg['bbc_grants'])
-            batch_ref=first_num if len(seg['batch_nums'])==1 else seg['batch_nums']
             record(batch_ref,seg['count'],'pending')
-            if execute('run',seg['count'],43200)!=0: raise RuntimeError('BBC 未正常结束，禁止自动重跑')
+            if not args.ai_recover:
+                if execute('run',seg['count'],43200)!=0: raise RuntimeError('BBC 未正常结束，禁止自动重跑')
+            else:
+                import recovery
+                recoveries=0
+                remaining=seg['count']
+                if execute('start',remaining,43200)!=0:
+                    recoveries+=1
+                    res=_ai_recover(record,batch_ref,first_num,recovery.RecoveryContext(
+                        mode='chain',event='start_failed',detail='BBC start failed',quest_hint=args.route,
+                        remaining_runs=remaining,route_name=args.route,route_refs=refs,batch_path=path,
+                        batch_obj=seg['batch'],bbc_grants=seg['bbc_grants'],fruit_budget=budget,
+                        log_refill=seg_log_refill,expect_bbc_running=True,
+                        model=args.ai_model or recovery.DEFAULT_MODEL,bridge_cmd=bridge,
+                    ),'bbc_start')
+                    remaining=res.remaining_runs or remaining
+                while True:
+                    _,_,cur_h=state()
+                    rc,event,body=bbc.wait_with_monitor(cur_h,43200,still_limit=args.still,progress_limit=args.progress)
+                    if rc==0: break
+                    if recoveries>=args.max_recoveries:
+                        record(batch_ref,first_num,'ai_recover_fail',{'event':event,'reason':'exceeded max_recoveries'})
+                        raise RuntimeError(f'BBC 异常 {event} 且已达最大 AI 恢复次数')
+                    recoveries+=1
+                    rem_guess=bbc.read_remaining_count(remaining)
+                    res=_ai_recover(record,batch_ref,first_num,recovery.RecoveryContext(
+                        mode='chain',event=event,detail=(body or '')[:200],quest_hint=args.route,
+                        remaining_runs=rem_guess,route_name=args.route,route_refs=refs,batch_path=path,
+                        batch_obj=seg['batch'],bbc_grants=seg['bbc_grants'],fruit_budget=budget,
+                        log_refill=seg_log_refill,expect_bbc_running=True,
+                        model=args.ai_model or recovery.DEFAULT_MODEL,bridge_cmd=bridge,
+                    ),f'bbc_{event}')
+                    remaining=res.remaining_runs or rem_guess
             record(batch_ref,seg['count'],'complete')
         return
     if state()[0]!='idle' or not o.foreground(): raise RuntimeError('需要 BBC 空闲、游戏在前台队伍确认页')

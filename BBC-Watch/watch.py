@@ -105,6 +105,13 @@ def monitor(args):
         logging.error('需要先打开且只打开一个 BBchannel 64 位主窗口')
         return 2
     target=raid.choose() if getattr(args,'raid',False) else None
+    recover_mode=getattr(args,'recover',False)
+    route_refs=None
+    if recover_mode and getattr(args,'route',None):
+        import route
+        route_refs=route.load(args.route)
+    recoveries=0
+    max_recoveries=getattr(args,'max_recoveries',3)
     logging.info('正在监听，等待 BBC 运行。Ctrl+C 退出监控，不会停止 BBC。')
     while time.monotonic()<deadline:
         state,body,h,_,counter=bounded_check()
@@ -121,6 +128,43 @@ def monitor(args):
             logging.info('已完成设定次数，正常结束。')
             return 0
         logging.warning('停止或异常 %s %s',event,body[:400])
+        if recover_mode:
+            if recoveries>=max_recoveries or time.monotonic()>=deadline:
+                logging.error('已达最大 AI 自动恢复次数 (%s) 或超时，停止监控。',max_recoveries)
+                return 1
+            import bbc, recovery
+            quest_hint=(getattr(args,'quest','') or target or getattr(args,'route','') or '')
+            model=getattr(args,'model',None) or recovery.DEFAULT_MODEL
+            logging.info('正在启动 Codex (%s) 闭环恢复...',model)
+            ctrl_lock=bbc.lock()
+            try:
+                ctx=recovery.RecoveryContext(
+                    mode='watch',
+                    event=event,
+                    detail=body[:200],
+                    quest_hint=quest_hint,
+                    route_name=getattr(args,'route',None),
+                    route_refs=route_refs,
+                    expect_bbc_running=True,
+                    model=model,
+                )
+                res=recovery.recover(ctx)
+            finally:
+                obs.k.CloseHandle(ctrl_lock)
+            logging.info('AI 恢复结果 status=%s recovered=%s steps=%s reason=%s trace=%s',
+                         res.status,res.recovered,res.steps,res.reason,res.trace_dir)
+            if target and res.quest_status=='gone':
+                raid.record(target,event,{'quest':'gone','lesson':''})
+            if res.recovered:
+                recoveries+=1
+                batch=Batch()
+                batch.armed=True
+                batch.window=bbc.state()[2]
+                batch.progress=batch.change=batch.since=time.monotonic()
+                time.sleep(5)
+                continue
+            logging.warning('AI 恢复未成功，请人工核查：%s | %s',res.reason,res.next_step)
+            return 1
         if event=='unexpected_idle':
             logging.warning('可能是手动停止，不自动恢复。')
         if args.local:
@@ -160,10 +204,18 @@ def main():
     p.add_argument('--image',action='store_true')
     p.add_argument('--retry',action='store_true')
     p.add_argument('--raid',action='store_true')
+    p.add_argument('--recover',action='store_true')
+    p.add_argument('--model',type=str,default=None)
+    p.add_argument('--quest',type=str,default='')
+    p.add_argument('--route',type=str,default=None)
+    p.add_argument('--max-recoveries',type=int,default=3)
     p.add_argument('--hours',type=float,default=12)
     p.add_argument('--still',type=int,default=180)
     p.add_argument('--progress',type=int,default=600)
     args=p.parse_args()
+    if args.recover and (args.local or args.retry): p.error('--recover cannot combine with --local or --retry')
+    if args.recover: args.image=True
+    if args.max_recoveries<1 or args.max_recoveries>20: p.error('invalid --max-recoveries')
     if args.raid and (not args.image or args.retry or args.local): p.error('--raid requires --image only')
     if args.retry and (not args.image or args.local): p.error('--retry requires --image and Codex')
     if not 0<args.hours<=48 or args.still<30 or args.progress<args.still: p.error('invalid limits')

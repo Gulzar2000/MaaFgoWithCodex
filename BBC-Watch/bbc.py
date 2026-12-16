@@ -100,6 +100,59 @@ def wait(h,timeout):
         time.sleep(2)
     raise TimeoutError('等待超时，BBC 可能仍在运行，不要重复启动')
 
+def wait_with_monitor(h,timeout,still_limit=180,progress_limit=600):
+    from watch import Batch, capture
+    batch=Batch()
+    end=time.monotonic()+timeout
+    while time.monotonic()<end:
+        s,body,current,_,counter=bounded_check()
+        now=time.monotonic()
+        event=batch.observe(s,current,counter,now,progress_limit)
+        if current and current!=h and not event:
+            event='replaced'
+        if not event and s=='running':
+            im=capture()
+            event=batch.game(im,time.monotonic(),still_limit)
+        if event:
+            report(s,body,current)
+            if event=='complete' and current==h:
+                return 0,'complete',body
+            return 2,event,body
+        time.sleep(5)
+    raise TimeoutError('等待超时，BBC 可能仍在运行，不要重复启动')
+
+def dismiss_stop_dialog(timeout=8):
+    s,_,h=state()
+    if s=='idle': return True
+    if s not in ('complete','halt','disconnected','dialog') or not h:
+        return False
+    for d in o.windows():
+        if o.pid(d)!=o.pid(h): continue
+        name=o.title(d)
+        cls=c.create_unicode_buffer(128)
+        o.u.GetClassNameW(d,cls,128)
+        if name.startswith('脚本停止') or (s=='dialog' and cls.value=='#32770'):
+            u.PostMessageW(d,16,0,0)
+            until=time.monotonic()+timeout
+            while time.monotonic()<until:
+                time.sleep(.3)
+                status,_,current=state()
+                if current==h and status=='idle': return True
+                if current not in (None,h): break
+            break
+    return False
+
+def read_remaining_count(fallback=None):
+    try:
+        s,_,h=state()
+        if s!='idle' or not h: return fallback
+        focus(h,'idle')
+        field(h)
+        val=int(read(h))
+        return val if 1<=val<=999 else fallback
+    except Exception:
+        return fallback
+
 def execute(action,count=None,timeout=43200):
     s,b,h=state()
     if action=='status':

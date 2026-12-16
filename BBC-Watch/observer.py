@@ -120,6 +120,11 @@ def frame():
     with Image.open(io.BytesIO(raw)) as im:
         return im.convert('RGB')
 
+def screen():
+    raw=adb('exec:screencap -p')
+    with Image.open(io.BytesIO(raw)) as im:
+        return im.convert('RGB')
+
 def retry_target(im):
     """Only accept one close match to the bundled Chinese 重试 label."""
     gray=np.asarray(im.convert('L'),dtype=np.float32)
