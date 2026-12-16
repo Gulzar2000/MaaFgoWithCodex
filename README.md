@@ -2,6 +2,8 @@
 
 **MaaFgoWithCodex 分支** · [BBC-Watch 轮换与值守](BBC-Watch/快速开始.md) · [Agent 接手指南](AGENTS.md) · [实测与已知限制](BBC-Watch/交接文档.md)
 
+**编队列表由配套项目 [fgo-bond-planner（FGO 羁绊规划器）](https://github.com/Gulzar2000/fgo-bond-planner) 生成。** 在规划器中计算轮换方案，点击「导出 CSV」，再把 `羁绊轮换.csv` [导入 BBC-Watch](BBC-Watch/快速开始.md#导入编队列表)。BBC-Watch 按表中的局数和编队顺序执行轮换。
+
 <div align="center">
 
 <img alt="LOGO" src="https://raw.githubusercontent.com/xlxyvergil/MaaFgo/main/1.png" width="256" height="256" />
