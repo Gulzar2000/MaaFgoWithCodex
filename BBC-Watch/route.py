@@ -42,10 +42,14 @@ def teach(name,step):
     if input('确认这是指定目标且布局正确，输入 SAVE > ')!='SAVE': return
     for i,rect in enumerate(rects): im.crop(rect).save(path/f'{step}-{i}.png')
 
-def load(name):
+def load(name, *, allow_direct=False):
     path=directory(name)
     refs={}
     for step,(rects,_) in STEPS.items():
+        # Daily quests can go straight from a verified map entry to support.
+        if allow_direct and step=='confirm' and not (path/'confirm-0.png').exists():
+            refs[step]=[]
+            continue
         refs[step]=[]
         for i,rect in enumerate(rects):
             with Image.open(path/f'{step}-{i}.png') as im:
@@ -103,7 +107,7 @@ def formation(im):
         if cv2.matchTemplate(region,template,cv2.TM_CCOEFF_NORMED).max()<.85: return False
     return True
 
-def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=False):
+def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=False,sell_unlocked=False):
     budget=budget if budget is not None else refill.Budget()
     if budget.pending: raise RuntimeError('上次补体结果不明')
     if budget.remaining and record is None: raise ValueError('缺少补体记录')
@@ -113,6 +117,22 @@ def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=Fals
         scrolls=0
         while time.monotonic()<until:
             im=o.frame()
+            if sell_unlocked:
+                import burn
+                if burn.overflow(im):
+                    import bbc
+                    burn.clean(bbc.state()[2],record)
+                    try:
+                        return advance(refs,budget,record,start='quest',stop_before_confirm=stop_before_confirm)
+                    except Exception as exc:
+                        raise burn.BurnError(f'变还后未能重进原关：{exc}') from exc
+            if step=='confirm' and not refs[step] and support_page(normalized(im),refs):
+                time.sleep(.45)
+                if support_page(normalized(o.frame()),refs):
+                    refill.guard()
+                    budget.finish(record)
+                    break
+                continue
             selected=target(im,step,refs)
             if step=='support' and not selected and support_page(normalized(im),refs):
                 time.sleep(.6)

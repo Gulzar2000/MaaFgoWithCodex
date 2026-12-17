@@ -41,12 +41,12 @@ RECOVERY_PROMPT = """你是 FGO 国服 + BBchannel(BBC) 值守恢复代理。请
 
 处理原则（由你自主判断具体操作）：
 - 游戏卡死（助战不存在 bug、黑屏、闪退等）：清理 BBC 状态、重启游戏并点过启动流程，找回原关卡 `quest_hint`，进到可继续状态后拉起 BBC。
-- 仓库/所持栏已满（如掉落种火满仓）：去「灵基变还」，先筛选「经验值卡（种火）」，将种火全卖（必要时可分批变还），然后回原关卡 `quest_hint` 继续任务。
+- 仓库/所持栏已满（如掉落种火满仓）：立即 abort。满仓由本地模块处理，禁止进入变还或出售任何物品。
 - 断网弹窗/临时卡顿/公告误弹：自行点击重试、关闭或返回处理。
 
 硬性红线：
 1. **仅允许恢复并重进当前既定关卡 `quest_hint`**。如果明确看到目标关卡已消失或讨伐结束（例如七树战该树已击破），必须立刻设 `quest_status="gone"` 并返回 `abort`，交由人工选择下一个目标，绝不擅自换关或换树。
-2. **严禁变还任何从者或概念礼装**（变还前必须确认已筛选仅显示经验值卡）；**严禁消耗圣晶石或令咒**。
+2. **严禁变还任何卡片**；**严禁消耗圣晶石或令咒**。
 3. 遇到停服维护、账号安全校验或无可恢复路径时返回 `abort` 并说明原因。
 """
 
@@ -532,6 +532,13 @@ class RecoveryRunner:
                 )
 
             im, screen_size, fgo_fg = self.adapter.capture_screen()
+            if im is not None and fgo_fg:
+                import burn
+                if burn.blocked(im):
+                    return self._result(
+                        recovered=False, status='inventory', reason='满仓或变还界面禁止 AI 接管',
+                        next_step='请检查本地种火清理状态', quest_status='unknown',
+                        steps=step, bbc_resumed=bbc_resumed, remaining_runs=remaining)
             img_path: Path | None = None
             if im is not None:
                 img_path = self.trace_dir / f'step_{step:02d}.png'

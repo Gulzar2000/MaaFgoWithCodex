@@ -2,6 +2,9 @@
 
 **MaaFgoWithCodex 分支** · [BBC-Watch 轮换与值守](BBC-Watch/快速开始.md) · [Agent 接手指南](AGENTS.md) · [实测与已知限制](BBC-Watch/交接文档.md)
 
+> [!WARNING]
+> **请在启用前锁定所有需要保留的卡牌。** 满仓自动变还默认关闭。启用 [`--sell-unlocked`](BBC-Watch/命令行与换队.md#满仓时本地变还) 后，每次从者满仓时，脚本会清空筛选，变还「从者」选项卡中所有未锁定且可选的卡牌，包括普通从者、芙芙和所有星级的种火。**变还不可撤销。**
+
 **编队列表由配套项目 [fgo-bond-planner（FGO 羁绊规划器）](https://github.com/Gulzar2000/fgo-bond-planner) 生成。** 在规划器中计算轮换方案，点击「导出 CSV」，再把 `羁绊轮换.csv` [导入 BBC-Watch](BBC-Watch/快速开始.md#导入编队列表)。BBC-Watch 按表中的局数和编队顺序执行轮换。
 
 <div align="center">

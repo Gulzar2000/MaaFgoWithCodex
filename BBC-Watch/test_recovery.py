@@ -174,17 +174,14 @@ class RecoveryTests(unittest.TestCase):
             self.assertTrue((res.trace_dir / 'trace.jsonl').exists())
             self.assertTrue((res.trace_dir / 'step_01.png').exists())
 
-    def test_inventory_full_sell_embers_flow(self):
+    def test_halt_reenter_form_flow(self):
         with tempfile.TemporaryDirectory() as d:
             adapter = FakeAdapter(
-                bbc_states=[('halt', '所持有从者已满', 42)],
+                bbc_states=[('halt', '助战选择失败', 42)],
                 remaining=15,
             )
             client = FakeClient([
                 _decision('dismiss_bbc', reason='关闭停止弹窗'),
-                _decision('tap', x=640, y=560, reason='点击前往灵基变还'),
-                _decision('tap', x=900, y=140, reason='打开筛选并仅选经验值卡'),
-                _decision('tap', x=1120, y=640, reason='确认变还种火'),
                 _decision('run_reenter', quest_status='visible', reason='回到原关卡队伍确认页'),
                 _decision('run_form', quest_status='ready_to_run', reason='复核编队'),
                 _decision('resume_bbc', quest_status='ready_to_run', reason='重启 BBC'),
@@ -193,7 +190,7 @@ class RecoveryTests(unittest.TestCase):
             ctx = recovery.RecoveryContext(
                 mode='chain',
                 event='halt',
-                detail='所持有已满',
+                detail='助战选择失败',
                 quest_hint='tree-lv100',
                 route_name='tree',
                 route_refs={'quest': []},

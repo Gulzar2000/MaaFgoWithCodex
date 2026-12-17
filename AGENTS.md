@@ -31,3 +31,5 @@
 | `watch.py`、`incident.py`、`raid.py` | 独立异常监控和诊断。不要与 chain 同时控制桌面 |
 
 检查 `plans/<摘要>/history.jsonl` 和 `.\bbc.cmd status`。遇到 pending 先查实际现场，不自动重跑、重复补体或重复喂梦火。只有日志末条与起始批 complete 一致、BBC 空闲且画面匹配战利品页时才考虑 `--resume-loot`，详见快速开始。原关消失或身份不明时保留现场，由用户决定下一个目标。不同活动需重新采图。
+
+满仓只交给 [burn.py](BBC-Watch/burn.py) 在明确启用 `--sell-unlocked` 时处理。此开关会变还从者页所有可选卡，包括普通从者。不要让 AI 点击变还或自动改锁。详见 [使用说明](BBC-Watch/命令行与换队.md#满仓时本地变还)。

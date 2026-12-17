@@ -1,0 +1,172 @@
+"""CN 16:9 unlocked servant-tab burning. Only operate inside a positively identified overflow flow."""
+from functools import lru_cache
+from pathlib import Path
+import json
+import time
+from PIL import Image, ImageChops, ImageStat
+import observer as o
+
+ROOT = Path(__file__).with_name('burn_ui')
+
+
+BOX = json.loads((ROOT/'boxes.json').read_text())
+
+
+class BurnError(RuntimeError):
+    """Never fall back to AI or repeat a sale when the outcome is uncertain."""
+
+
+def normalize(im):
+    if abs(im.width / im.height - 16/9) > .01:
+        raise BurnError('变还仅支持 16:9')
+    return im.convert('RGB').resize((1280, 720))
+
+
+@lru_cache(None)
+def template(key):
+    with Image.open(ROOT / (key + '.png')) as src:
+        return src.convert('RGB')
+
+
+def match(im, key, tolerance=7):
+    delta = ImageChops.difference(im.crop(BOX[key]), template(key))
+    return max(ImageStat.Stat(delta).mean) <= tolerance
+
+
+def require(im, *keys):
+    for key in keys:
+        if not match(im, key):
+            raise BurnError('变还页面复核失败 ' + key)
+
+
+def frame():
+    return normalize(o.frame())
+
+
+def wait(*keys, seconds=8):
+    end = time.monotonic() + seconds
+    while True:
+        im = frame()
+        if all(match(im, k) for k in keys):
+            return im
+        if time.monotonic() >= end:
+            require(im, *keys)
+        time.sleep(.35)
+
+class Session:
+    def __init__(self, h):
+        self.h = h
+
+    def guard(self):
+        import bbc
+        state, _, current = bbc.state()
+        if not self.h or current != self.h or state != 'idle' or not o.foreground():
+            raise BurnError('BBC 或游戏状态改变')
+
+    def tap(self, x, y, *keys, delay=.65):
+        self.guard()
+        raw = o.frame()
+        im = normalize(raw)
+        require(im, *keys)
+        if not o.foreground():
+            raise BurnError('FGO 已离开前台')
+        o.adb(f'shell:input tap {round(x*raw.width/1280)} {round(y*raw.height/720)}')
+        time.sleep(delay)
+
+    def select(self):
+        self.guard()
+        raw = o.frame()
+        im = normalize(raw)
+        require(im, *LIST, 'plain', 'grey', 'disabled', 'top')
+        # Android input swipe does not hold long enough. Release even if ADB fails.
+        def motion(kind, x, y):
+            return (f'shell:input touchscreen motionevent {kind} '
+                    f'{round(x*raw.width/1280)} {round(y*raw.height/720)}')
+        try:
+            o.adb(motion('DOWN', 136, 248))
+            time.sleep(.65)
+            o.adb(motion('MOVE', 964, 248))
+            time.sleep(.25)
+            o.adb(motion('MOVE', 964, 700))
+            for _ in range(14):
+                time.sleep(1.5)
+                if match(frame(), 'bottom'):
+                    break
+        finally:
+            o.adb(motion('UP', 964, 700))
+        time.sleep(.8)
+        wait(*SELECTED, seconds=3)
+
+    def run(self, record):
+        wait('full', 'enter')
+        record('burn_start', None)
+        self.tap(345, 474, 'full', 'enter')
+        im = wait(*LIST, 'grey', 'disabled', seconds=30)
+        if match(im, 'active'):
+            self.tap(981, 128, *LIST, 'active', 'grey')
+            wait('filter', 'reset', 'apply')
+            self.tap(222, 634, 'filter', 'reset', 'apply', delay=1)
+            self.tap(1052, 634, 'filter', 'reset', 'apply')
+        wait(*LIST, 'plain', 'grey', 'disabled', 'top')
+        self.select()
+        self.tap(1154, 672, *SELECTED)
+        wait(*CONFIRM)
+        record('burn_pending', None)
+        self.tap(840, 628, *CONFIRM)
+        wait('confirm', 'done', 'ok', seconds=35)
+        record('burn_complete', None)
+        self.tap(640, 628, 'confirm', 'done', 'ok')
+        wait(*LIST, 'grey', 'disabled', seconds=20)
+        self.tap(99, 42, *LIST, 'grey', 'disabled')
+        wait('workshop', 'link', 'close', seconds=20)
+        self.tap(99, 42, 'workshop', 'link', 'close', delay=2)
+
+
+LIST = ('shop', 'tab', 'mode', 'grid', 'close')
+SELECTED = (*LIST, 'plain', 'red', 'decide', 'bottom')
+CONFIRM = ('confirm', 'prompt', 'sell', 'question', 'dimtab')
+
+
+def overflow(im):
+    if im is None or abs(im.width/im.height-16/9) > .01:
+        return False
+    im = normalize(im)
+    return match(im, 'full') and match(im, 'enter')
+
+
+def blocked(im):
+    if im is None or abs(im.width/im.height-16/9) > .01:
+        return False
+    im = normalize(im)
+    return any(match(im, k) for k in ('full', 'shop', 'confirm'))
+
+
+def clean(h, record):
+    try:
+        Session(h).run(record)
+    except Exception as exc:
+        raise BurnError(f'变还已停止，不自动重试或交给 AI：{exc}') from exc
+
+
+def resume(h, refs, budget, record, limit=None, verify=None):
+    import bbc, route
+    state, _, current = bbc.state()
+    if not h or current != h or state not in ('running', 'halt') or not overflow(o.frame()):
+        raise BurnError('满仓或 BBC 状态已改变')
+    if state == 'running':
+        bbc.execute('stop')
+    if not bbc.dismiss_stop_dialog():
+        raise BurnError('未确认 BBC 已停')
+    remaining = bbc.read_remaining_count()
+    if not remaining or (limit is not None and remaining >= limit):
+        raise BurnError('无法确认剩余次数已扣减，不重跑')
+    record('burn_remaining', remaining)
+    clean(h, record)
+    route.advance(refs, budget, record, start='quest')
+    if verify:
+        verify()
+    Session(h).guard()
+    if bbc.execute('start', remaining) != 0:
+        raise BurnError('变还后 BBC 未正常启动')
+    record('burn_resumed', remaining)
+    return remaining

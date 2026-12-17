@@ -100,7 +100,7 @@ def wait(h,timeout):
         time.sleep(2)
     raise TimeoutError('等待超时，BBC 可能仍在运行，不要重复启动')
 
-def wait_with_monitor(h,timeout,still_limit=180,progress_limit=600):
+def wait_with_monitor(h,timeout,still_limit=180,progress_limit=600,detect_full=False):
     from watch import Batch, capture
     batch=Batch()
     end=time.monotonic()+timeout
@@ -110,8 +110,11 @@ def wait_with_monitor(h,timeout,still_limit=180,progress_limit=600):
         event=batch.observe(s,current,counter,now,progress_limit)
         if current and current!=h and not event:
             event='replaced'
+        im=capture() if s=='running' or (detect_full and s=='halt') else None
+        if detect_full and current==h:
+            import burn
+            if burn.overflow(im): return 2,'inventory',body
         if not event and s=='running':
-            im=capture()
             event=batch.game(im,time.monotonic(),still_limit)
         if event:
             report(s,body,current)

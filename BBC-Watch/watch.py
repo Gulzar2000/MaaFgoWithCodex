@@ -1,4 +1,4 @@
-"""One BBC batch per invocation. Never start BBC or a quest."""
+"""Monitor one batch. Only explicitly enabled recovery modes may resume BBC."""
 import argparse, datetime, json, time, threading, queue, logging, sys
 from PIL import ImageChops, ImageStat
 import observer as obs
@@ -107,9 +107,16 @@ def monitor(args):
     target=raid.choose() if getattr(args,'raid',False) else None
     recover_mode=getattr(args,'recover',False)
     route_refs=None
-    if recover_mode and getattr(args,'route',None):
+    sell=getattr(args,'sell_unlocked',False)
+    if sell:
+        logging.warning('满仓时变还「从者」选项卡中所有未锁定且可选的卡牌，包括普通从者、芙芙和种火。请提前锁定需要保留的卡牌，变还不可撤销！')
+        import burn, refill
+        budget=refill.Budget(args.blue_budget)
+        def record(event,value):
+            logging.warning('%s %s',event,value)
+    if (recover_mode or sell) and getattr(args,'route',None):
         import route
-        route_refs=route.load(args.route)
+        route_refs=route.load(args.route,allow_direct=sell)
     recoveries=0
     max_recoveries=getattr(args,'max_recoveries',3)
     logging.info('正在监听，等待 BBC 运行。Ctrl+C 退出监控，不会停止 BBC。')
@@ -121,6 +128,17 @@ def monitor(args):
         if not event and state=='running':
             im=capture()
             event=batch.game(im,time.monotonic(),args.still)
+        if sell and h and (state=='running' or (state=='halt' and batch.window in (None,h))) and event!='replaced':
+            if im is None: im=capture()
+            if burn.overflow(im):
+                import bbc
+                ctrl_lock=bbc.lock()
+                try:
+                    burn.resume(h,route_refs,budget,record)
+                finally:
+                    obs.k.CloseHandle(obs.w.HANDLE(ctrl_lock))
+                batch=Batch()
+                continue
         if not event:
             time.sleep(5)
             continue
@@ -212,7 +230,11 @@ def main():
     p.add_argument('--hours',type=float,default=12)
     p.add_argument('--still',type=int,default=180)
     p.add_argument('--progress',type=int,default=600)
+    p.add_argument('--sell-unlocked',action='store_true',help='满仓时变还「从者」选项卡中所有未锁定且可选的卡牌，包括普通从者、芙芙和种火。请提前锁定需要保留的卡牌，变还不可撤销！')
+    p.add_argument('--blue-budget',type=int,default=0)
     args=p.parse_args()
+    if args.sell_unlocked and not args.route: p.error('--sell-unlocked 需指定原关 --route')
+    if args.blue_budget<0 or (args.blue_budget and not args.sell_unlocked): p.error('青铜果实预算仅用于变还后重进')
     if args.recover and (args.local or args.retry): p.error('--recover cannot combine with --local or --retry')
     if args.recover: args.image=True
     if args.max_recoveries<1 or args.max_recoveries>20: p.error('invalid --max-recoveries')
@@ -240,7 +262,7 @@ def main():
         logging.info('已手动退出监控。')
         return 130
     except Exception as exc:
-        logging.error('监控结束，异常 %s。请检查 BBC、ADB、Codex 登录和网络。',type(exc).__name__)
+        logging.error('监控结束，异常 %s：%s',type(exc).__name__,exc)
         return 2
 
 if __name__=='__main__': sys.exit(main())

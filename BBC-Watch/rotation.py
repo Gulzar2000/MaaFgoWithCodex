@@ -95,7 +95,11 @@ def main():
     p.add_argument('--max-recoveries',type=int,default=3,help='每段允许的最大 AI 自动恢复次数')
     p.add_argument('--still',type=int,default=180,help='AI 监控静止阈值秒数')
     p.add_argument('--progress',type=int,default=600,help='AI 监控次数无变化阈值秒数')
+    p.add_argument('--sell-unlocked',action='store_true',help='满仓时变还「从者」选项卡中所有未锁定且可选的卡牌，包括普通从者、芙芙和种火。请提前锁定需要保留的卡牌，变还不可撤销！')
     args=p.parse_args()
+    if args.sell_unlocked and args.action not in ('chain','reenter'): p.error('--sell-unlocked 限 chain/reenter')
+    if args.sell_unlocked:
+        print('满仓时变还「从者」选项卡中所有未锁定且可选的卡牌，包括普通从者、芙芙和种火。请提前锁定需要保留的卡牌，变还不可撤销！')
     if args.ai_recover and args.action!='chain': p.error('--ai-recover 仅用于 chain')
     if args.max_recoveries<1 or args.max_recoveries>20: p.error('--max-recoveries 需在 1..20')
     if args.resume_loot and (args.action!='chain' or args.dream_budget):
@@ -122,13 +126,13 @@ def main():
     if args.action=='reenter':
         import bbc,route,refill,datetime
         if not args.route: p.error('请用 --route 指定录制的原关卡')
-        refs=route.load(args.route)
+        refs=route.load(args.route,allow_direct=True) if args.sell_unlocked else route.load(args.route)
         mutex=bbc.lock()
         if input(f'从列表重进 {args.route}，允许{fruit_name} {amount} 个，不开战。输入 ENTER > ')!='ENTER': return
         def log_refill(event,left):
             with (route.directory(args.route)/'refill.jsonl').open('a',encoding='utf8') as f:
                 print(json.dumps([datetime.datetime.now().isoformat(),event,left]),file=f)
-        route.advance(refs,refill.Budget(amount,kind=fruit),log_refill,start='quest')
+        route.advance(refs,refill.Budget(amount,kind=fruit),log_refill,start='quest',sell_unlocked=args.sell_unlocked)
         return
     batches=plan(args.csv)
     directory=BASE/'plans'/hashlib.sha256(json.dumps(batches,ensure_ascii=False).encode()).hexdigest()[:12]
@@ -187,7 +191,7 @@ def main():
         print('跨批重进总预算',fruit_name,budget.remaining,'每次最多 1 个。BBC 批内补体另计。')
         if not args.route or not args.through or not args.batch<args.through<=len(batches):
             p.error('指定 --route 和 --through 结束批次')
-        refs=route.load(args.route)
+        refs=route.load(args.route,allow_direct=True) if args.sell_unlocked else route.load(args.route)
         selected=batches[args.batch-1:args.through]
         if not all(compatible(b,t) for t in selected): p.error('前排、冠位、助战、或形象要求变化，需分开运行')
         counts=[t['count'] if args.count is None else args.count for t in selected]
@@ -221,9 +225,10 @@ def main():
                 def log_refill(event,left):
                     record(prev_seg['batch_nums'],prev_seg['last_batch_num'],event,{'remaining':left})
                 try:
-                    route.advance(refs,budget,log_refill)
+                    route.advance(refs,budget,log_refill,sell_unlocked=args.sell_unlocked)
                 except Exception as exc:
-                    if not args.ai_recover: raise
+                    import burn
+                    if isinstance(exc,burn.BurnError) or not args.ai_recover: raise
                     import recovery
                     _ai_recover(record,prev_seg['batch_nums'],prev_seg['last_batch_num'],recovery.RecoveryContext(
                         mode='chain',event='route_advance_failed',detail=str(exc)[:200],quest_hint=args.route,
@@ -259,13 +264,14 @@ def main():
                 subprocess.run(bridge+['form',str(path),o.SERIAL],cwd=BASE,check=True,timeout=300)
             items.set_fire(bbc,seg['batch'],seg['bbc_grants'])
             record(batch_ref,seg['count'],'pending')
-            if not args.ai_recover:
+            if not (args.ai_recover or args.sell_unlocked):
                 if execute('run',seg['count'],43200)!=0: raise RuntimeError('BBC 未正常结束，禁止自动重跑')
             else:
                 import recovery
                 recoveries=0
                 remaining=seg['count']
                 if execute('start',remaining,43200)!=0:
+                    if not args.ai_recover: raise RuntimeError('BBC 启动失败')
                     recoveries+=1
                     res=_ai_recover(record,batch_ref,first_num,recovery.RecoveryContext(
                         mode='chain',event='start_failed',detail='BBC start failed',quest_hint=args.route,
@@ -277,8 +283,15 @@ def main():
                     remaining=res.remaining_runs or remaining
                 while True:
                     _,_,cur_h=state()
-                    rc,event,body=bbc.wait_with_monitor(cur_h,43200,still_limit=args.still,progress_limit=args.progress)
+                    rc,event,body=bbc.wait_with_monitor(cur_h,43200,still_limit=args.still,progress_limit=args.progress,detect_full=args.sell_unlocked)
                     if rc==0: break
+                    if event=='inventory' and args.sell_unlocked:
+                        import burn
+                        def verify():
+                            subprocess.run(bridge+['verify',str(path),o.SERIAL],cwd=BASE,check=True,timeout=120)
+                        remaining=burn.resume(cur_h,refs,budget,seg_log_refill,remaining,verify)
+                        continue
+                    if not args.ai_recover: raise RuntimeError(f'BBC 停止 {event}')
                     if recoveries>=args.max_recoveries:
                         record(batch_ref,first_num,'ai_recover_fail',{'event':event,'reason':'exceeded max_recoveries'})
                         raise RuntimeError(f'BBC 异常 {event} 且已达最大 AI 恢复次数')
