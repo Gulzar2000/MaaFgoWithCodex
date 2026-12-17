@@ -60,8 +60,9 @@ def plan(source):
     if not result: raise ValueError('空计划')
     return result
 
-def compatible(a,b):
-    return a['manual']==b['manual'] and a['ids'][:3]==b['ids'][:3]
+def compatible(a,b,flex_third=False):
+    fixed=2 if flex_third else 3
+    return a['manual']==b['manual'] and a['ids'][:fixed]==b['ids'][:fixed]
 
 def _ai_recover(record,batch_ref,batch_num,ctx,label):
     import recovery
@@ -96,7 +97,9 @@ def main():
     p.add_argument('--still',type=int,default=180,help='AI 监控静止阈值秒数')
     p.add_argument('--progress',type=int,default=600,help='AI 监控次数无变化阈值秒数')
     p.add_argument('--sell-unlocked',action='store_true',help='满仓时变还「从者」选项卡中所有未锁定且可选的卡牌，包括普通从者、芙芙和种火。请提前锁定需要保留的卡牌，变还不可撤销！')
+    p.add_argument('--flex-third',action='store_true',help='chain 按 CSV 同步 BBC 第三位，仅限前两人操作的普通策略')
     args=p.parse_args()
+    if args.flex_third and args.action!='chain': p.error('--flex-third 仅用于 chain')
     if args.sell_unlocked and args.action not in ('chain','reenter'): p.error('--sell-unlocked 限 chain/reenter')
     if args.sell_unlocked:
         print('满仓时变还「从者」选项卡中所有未锁定且可选的卡牌，包括普通从者、芙芙和种火。请提前锁定需要保留的卡牌，变还不可撤销！')
@@ -193,7 +196,12 @@ def main():
             p.error('指定 --route 和 --through 结束批次')
         refs=route.load(args.route,allow_direct=True) if args.sell_unlocked else route.load(args.route)
         selected=batches[args.batch-1:args.through]
-        if not all(compatible(b,t) for t in selected): p.error('前排、冠位、助战、或形象要求变化，需分开运行')
+        if not all(compatible(b,t,args.flex_third) for t in selected): p.error('固定前排、冠位、助战或手动要求变化，需分开运行')
+        if args.flex_third:
+            import flex
+            sync=flex.Sync(bbc,directory)
+            pages=flex.profiles(sync.original,sync.servants,selected)
+            print('BBC 将按批同步第三位',[page[flex.THIRD] for page in pages],'原策略备份',sync.directory/'original.json')
         counts=[t['count'] if args.count is None else args.count for t in selected]
         if any(not 1<=n<=min(t['count'],999) for t,n in zip(selected,counts)): p.error('批次数量越界')
         subprocess.run(bridge+['check',str(directory)],cwd=BASE,check=True,timeout=180)
@@ -215,6 +223,8 @@ def main():
                 print(json.dumps(entry,ensure_ascii=False),file=f)
         for seg_idx,seg in enumerate(segments):
             if args.resume_loot and seg_idx==0: continue
+            if args.flex_third and seg_idx==0:
+                sync.apply(args.batch,pages[0])
             if seg_idx>0:
                 prev_seg=segments[seg_idx-1]
                 if args.resume_loot and seg_idx==1:
@@ -222,6 +232,9 @@ def main():
                 elif execute('dismiss')!=0:
                     if not args.ai_recover or not bbc.dismiss_stop_dialog():
                         raise RuntimeError('无法关闭 BBC 完成弹窗')
+                if args.flex_third:
+                    num=seg['first_batch_num']
+                    sync.apply(num,pages[num-args.batch])
                 def log_refill(event,left):
                     record(prev_seg['batch_nums'],prev_seg['last_batch_num'],event,{'remaining':left})
                 try:

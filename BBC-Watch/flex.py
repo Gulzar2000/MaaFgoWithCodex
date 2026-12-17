@@ -1,0 +1,150 @@
+"""BBC 3.95 single-page strategy synchronization for a passive third slot."""
+import ctypes as c
+import hashlib
+import json
+import time
+
+BUILD = '9ae07a667eb3705a5775bef56c50f9d476aeb5ea5d856022d787d5ff7b20f102'
+THIRD = 'servant_2_name'
+
+
+def validate(page):
+    if page.get('server') != 'CH' or page.get('assistIdx') not in (0, 1):
+        raise ValueError('自由第三位仅支持国服、第一或第二位助战')
+    if not all(page.get(f'servant_{i}_name') for i in range(3)):
+        raise ValueError('请先在 BBC 填满前排三人')
+    if page.get('specialKeys') or not page.get('round1_turns'):
+        raise ValueError('需要普通周回策略')
+    for key, actions in page.items():
+        if not key.startswith('round') or not actions or key.endswith('_turns'):
+            continue
+        if key.endswith(('_skill', '_extraSkill')):
+            for action in actions:
+                parts = action if isinstance(action, list) else [action]
+                if (len(parts) not in (1, 2) or parts[0] not in (1,2,3,4,5,6,10,11,12)
+                        or (len(parts)==2 and parts[1] not in (1,2))):
+                    raise ValueError(f'{key} 含第三人操作、换人或特殊技能 {action}')
+        elif key.endswith('_np') and all(n in (1,2) for n in actions):
+            continue
+        else:
+            raise ValueError(f'{key} 可能依赖第三人，暂不支持条件、高级配卡或第三人宝具')
+
+
+def profiles(page, servants, batches):
+    validate(page)
+    names = {}
+    for name, info in servants.items():
+        names.setdefault(str(info.get('SN')), []).append(name)
+    result = []
+    for batch in batches:
+        ids = batch['ids']
+        support = page['assistIdx']
+        fixed = 1-support
+        if ids[support] or str(servants[page[f'servant_{fixed}_name']]['SN']) != ids[fixed]:
+            raise ValueError('BBC 前两位与 CSV 固定从者或助战位置不符')
+        if batch['team']['onFieldSvts'][2]['grandSvt'] or any(
+                row[0]=='3' and (row[2]=='其它五星' or row[4]) for row in batch['manual']):
+            raise ValueError('第三位需为普通自有从者，不可带手动礼装或形象要求')
+        choices = names.get(ids[2], [])
+        if not ids[2] or len(choices)!=1:
+            raise ValueError(f'BBC 第三位 SN 无法唯一匹配 {ids[2]}')
+        result.append(dict(page, servant_2_name=choices[0]))
+    return result
+
+
+def read_page(path):
+    data = json.loads(path.read_text(encoding='utf-8-sig'))
+    if set(data) != {'page0'}:
+        raise ValueError('自由第三位要求 BBC 仅开一个策略页')
+    return data['page0']
+
+
+def open_file(bbc, h, path):
+    o = bbc.o
+    u = o.u
+    bbc.focus(h, 'idle')
+    u.GetMenu.restype = u.GetSubMenu.restype = c.c_void_p
+    menu = c.c_void_p(u.GetMenu(h))
+    sub = c.c_void_p(u.GetSubMenu(menu, 0))
+    if (u.GetMenuItemCount(menu), u.GetMenuItemCount(sub), u.GetMenuItemID(sub,0)) != (11,3,8):
+        raise RuntimeError('BBC 菜单结构不匹配')
+    if not u.PostMessageW(h, 0x111, 8, 0):
+        raise RuntimeError('打开队伍配置失败')
+    end = time.monotonic()+6
+    while time.monotonic()<end:
+        time.sleep(.15)
+        dialog = u.GetForegroundWindow()
+        if o.pid(dialog)!=o.pid(h) or o.title(dialog)!='选择要打开的配置文件':
+            continue
+        edits = []
+        for child in o.windows(dialog):
+            cls = c.create_unicode_buffer(100)
+            u.GetClassNameW(child, cls, 100)
+            if cls.value=='Edit' and u.GetDlgCtrlID(child)==1148 and u.IsWindowVisible(child):
+                edits.append(child)
+        if len(edits)!=1:
+            continue
+        value = str(path.resolve())
+        buf = c.create_unicode_buffer(len(value)+2)
+        if not u.SendMessageTimeoutW(edits[0],12,0,value,2,1000,c.byref(c.c_size_t())):
+            break
+        u.SendMessageTimeoutW(edits[0],13,len(buf),buf,2,1000,c.byref(c.c_size_t()))
+        if buf.value!=value or u.GetForegroundWindow()!=dialog:
+            break
+        if u.PostMessageW(dialog,0x111,1,0):
+            return
+        break
+    raise RuntimeError('BBC 打开配置对话框未通过复核')
+
+
+class Sync:
+    def __init__(self, bbc, directory):
+        self.bbc = bbc
+        state, _, self.h = bbc.state()
+        if state!='idle':
+            raise RuntimeError('需要 BBC 空闲')
+        o = bbc.o
+        exe = o.executable(o.pid(self.h))
+        if exe not in (o.EXE,o.ORIGINAL) or hashlib.sha256(exe.read_bytes()).hexdigest()!=BUILD:
+            raise RuntimeError('自由第三位仅验证过 BBC 3.95.20261122 64 位')
+        root = exe.parents[2]
+        self.settings = root/'scripts_settings.json'
+        self.servants = json.loads((root/'servant_info_CH.json').read_text(encoding='utf-8-sig'))
+        self.original = self.current = read_page(self.settings)
+        self.directory = directory/'profiles'/str(time.time_ns())
+        self.directory.mkdir(parents=True)
+        self.write('original',self.original)
+
+    def write(self, label, page):
+        path = self.directory/f'{label}.json'
+        path.write_text(json.dumps(page,ensure_ascii=False,indent=2),encoding='utf8')
+        return path
+
+    def apply(self, label, page):
+        saved = read_page(self.settings)
+        # Battle.__init__ appends absent front slots to the shallow-copied list.
+        used = list(self.current.get('usedServant', []))
+        used.extend(i for i in range(3) if i not in used)
+        if saved!=self.current and saved!=dict(self.current, usedServant=used):
+            raise RuntimeError('BBC 配置中途变化，停止导入')
+        if self.bbc.state()!=('idle','',self.h):
+            raise RuntimeError('BBC 窗口变化或未空闲')
+        if page==self.current:
+            return
+        path = self.write(label,page)
+        before = self.settings.stat().st_mtime_ns
+        open_file(self.bbc,self.h,path)
+        end = time.monotonic()+12
+        while time.monotonic()<end:
+            time.sleep(.25)
+            try:
+                if self.settings.stat().st_mtime_ns==before or read_page(self.settings)!=page:
+                    continue
+            except (ValueError,OSError):
+                continue
+            state, _, h = self.bbc.state()
+            if state=='idle' and h==self.h:
+                self.current = page
+                print('BBC 已回读第三位',page[THIRD],flush=True)
+                return
+        raise RuntimeError(f'BBC 策略回读不一致，停止启动。备份目录 {self.directory}')
