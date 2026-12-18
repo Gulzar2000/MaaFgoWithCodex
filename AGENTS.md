@@ -1,5 +1,7 @@
 # MaaFgoWithCodex 接手指南
 
+先区分 [命令行版](BBC-Watch/快速开始.md) 与 [Lite 桌面版](BBC-Watch-Lite/README.md)。本页下方命令适用于命令行版。Lite 使用 TCP，进度在 FGOShiftData，禁止跨入口自动续跑。两套入口各有同名 maa_bridge.py，测试必须在各自独立进程运行。根目录执行 `pwsh -File .\distribution\check.ps1` 可检查两套入口。上游源码和轮换工具的边界见 [结构说明](distribution/README.md)。
+
 本仓库在 MaaFgo 基础上增加了 Windows 简中服的 BBchannel 轮换和异常值守。处理轮换任务时从 [快速开始](BBC-Watch/快速开始.md)、[实测记录](BBC-Watch/交接文档.md) 和 [命令说明](BBC-Watch/命令行与换队.md) 入手。下列命令在仓库内的 `BBC-Watch` 目录执行。
 
 ## 先确认现场
