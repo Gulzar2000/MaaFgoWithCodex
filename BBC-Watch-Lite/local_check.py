@@ -59,8 +59,10 @@ def inspect_install(c,s):
             trace=" → ".join(f"{f.name} 第{f.lineno}行" for f in traceback.extract_tb(e.__traceback__)[-5:])
             errors.append(f"本机识图代码或流程 {type(e).__name__} {e}。{trace}")
         members={item.sid:item for seg in s.segments for item in seg.members}
-        ce={name for seg in s.segments for item in seg.members for name in (item.normal,item.grand) if equip_info(name)[0]}
+        ce={name for seg in s.segments for item in seg.members for name in (("" if item.manual_normal else item.normal),item.grand) if equip_info(name)[0]}
         notes.append(f"本次核对 {len(members)} 个自有从者 ID 和 {len(ce)} 个礼装条件。")
+        if any(m.manual_normal for m in all_members):
+            notes.append("其它五星需手动装备，指定从者须已在对应位置。不会核对礼装身份。")
         for sid,item in members.items():
             try:
                 obj=catalog.servant(item)

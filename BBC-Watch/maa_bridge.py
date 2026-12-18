@@ -1,7 +1,7 @@
 import sys,os,json
 from pathlib import Path
 base=Path(__file__).resolve().parent
-p=base.parent
+from maa_paths import ROOT as p, RESOURCES
 from items import tea_mode
 import dream_fire
 sys.path[:0]=[str(p/'agent'),str(p/'agent/custom')]
@@ -30,7 +30,7 @@ tea.TeapotRunner._initial=strict_initial
 from maa.tasker import Tasker
 from maa.controller import AdbController
 for layer in ['base','cn']:
- if not res.post_bundle(p/'assets/resource'/layer).wait().succeeded: raise RuntimeError(layer)
+ if not res.post_bundle(RESOURCES/layer).wait().succeeded: raise RuntimeError(layer)
 print('loaded',res.custom_action_list)
 
 from types import SimpleNamespace

@@ -20,10 +20,13 @@ def files(c):
     root=Path(c['root']).resolve()
     custom=root/'agent/custom'
     res=resource_root(c)
-    exe=root/'python/python.exe'
+    python=root/'python'
+    if not (python/'python.exe').is_file():
+        python=root/'BBC-Watch/runtime/python'
+    exe=python/'python.exe'
     code=custom/'expball_action.py'
     pipeline=res/'base/pipeline/搓丸子整理.json'
-    for p in (code,custom/'expball_policy.py',custom/'expball_catalog.json',pipeline,res/'base/pipeline/整理礼物盒.json',exe,root/'python/Lib/site-packages/maa/bin'):
+    for p in (code,custom/'expball_policy.py',custom/'expball_catalog.json',pipeline,res/'base/pipeline/整理礼物盒.json',exe,python/'Lib/site-packages/maa/bin'):
         if not p.exists(): raise ValueError('缺少 '+p.name+'，满仓时仅暂停。')
     source=code.read_text(encoding='utf-8-sig')
     runner=next((n for n in ast.parse(source).body if isinstance(n,ast.ClassDef) and n.name=='ExpballRunner'),None)

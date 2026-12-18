@@ -44,6 +44,10 @@ class Member:
     job:str
     line:int
 
+    @property
+    def manual_normal(self):
+        return self.normal.strip()=="其它五星"
+
 @dataclass(frozen=True)
 class Segment:
     first:int

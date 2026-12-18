@@ -102,7 +102,8 @@ class Catalog:
         if m.form not in EMPTY:
             if (int(m.sid),m.form)!=(800100,"圣骑士"): raise ValueError(f"未适配战斗形象 {m.form}。")
             self.v.require("mash")
-        a,b=self.equip(m.normal),self.equip(m.grand)
+        a=None if m.manual_normal else self.equip(m.normal)
+        b=self.equip(m.grand)
         if b:
             from profile_cn import GRAND_POINTS
             if self.v.c["grand"] not in ({},GRAND_POINTS): raise ValueError("请清除旧版手动冠位标记。")

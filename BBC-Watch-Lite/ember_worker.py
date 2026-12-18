@@ -47,7 +47,7 @@ def main():
     c=json.loads((folder/'job.json').read_text())
     root=Path(c['root'])
     sys.path[:0]=[str(root/'agent'),str(root/'agent/custom')]
-    binary=root/'python/Lib/site-packages/maa/bin'
+    binary=Path(sys.executable).parent/'Lib/site-packages/maa/bin'
     os.environ['MAAFW_BINARY_PATH']=str(binary)
     from maa.library import Library
     from maa.resource import Resource

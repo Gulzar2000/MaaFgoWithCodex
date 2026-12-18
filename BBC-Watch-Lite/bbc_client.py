@@ -65,7 +65,7 @@ def inventory(text):
     return bool(re.search(r"(?:种火|从者|英灵|持有数|仓库|背包).{0,14}(?:已满|满仓|上限|爆仓|容量不足)|(?:满仓|爆仓)",text))
 
 def parse_report(messages,expected,observed=0,screen_full=False):
-    """设置次数只作下发校验。仅接受本次明确计数，或已校准的战斗→结算对。"""
+    """设置次数只作下发校验。仅接受本次明确计数，截图只用于交叉核对。"""
     full=screen_full
     counts=set()
     errors=[]
@@ -87,6 +87,9 @@ def parse_report(messages,expected,observed=0,screen_full=False):
             for line in text.splitlines():
                 hit=re.fullmatch(r"(?:本次(?:战斗|刷本|共)?|此次)(?:已|共)?(?:成功)?完成[：:\s]*(\d+)\s*(?:局|次|场)(?:战斗|刷本)?[。！! ]*",line.strip())
                 if hit: counts.add(int(hit.group(1)))
+    # 截图采样可能错过短暂结算，不能据此推算满仓后还要刷几局。
+    if observed and not counts:
+        return Report(None,full,f"只观察到 {observed} 次结算，缺少 BBC 完成数。")
     if observed: counts.add(observed)
     if len(counts)!=1 or max(counts)>expected or errors:
         return Report(None,full,"，".join(errors) or "没有可靠的本次完成数，或者截图和弹窗计数不一致。")

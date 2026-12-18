@@ -187,6 +187,8 @@ def chaldea_group(seg,base,catalog):
     roster=list(old)
     for member in seg.members:
         catalog.servant(member)
+        if member.manual_normal:
+            raise ValueError("其它五星由游戏内手动装备，导出 Chaldea 前请先填写具体礼装。")
         a=catalog.equip(member.normal)
         b=catalog.equip(member.grand)
         existing=old[member.slot-1] or {}

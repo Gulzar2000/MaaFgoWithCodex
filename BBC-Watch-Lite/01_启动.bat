@@ -3,6 +3,7 @@ chcp 65001 >nul
 setlocal
 cd /d "%~dp0"
 set "FGO_PY="
+if exist "..\BBC-Watch\runtime\python\python.exe" set "FGO_PY=..\BBC-Watch\runtime\python\python.exe"
 if exist "..\python\python.exe" set "FGO_PY=..\python\python.exe"
 if exist "python\python.exe" set "FGO_PY=python\python.exe"
 if defined FGO_PY goto launch

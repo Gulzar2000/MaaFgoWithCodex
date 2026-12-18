@@ -19,6 +19,11 @@ def fingerprint(c,s):
     first=c["start_segment"]-1
     record={k:c[k] for k in ("serial","entry","grand","start_segment","apple","direct_edit","host","port","root","resource")}
     record["csv"]=s.digest
+    # 同一坐标重新取样可能已是另一个关卡。
+    from vision import key_dir
+    entry=key_dir(c)/"entry.json"
+    if entry.is_file():
+        record["entry_sha256"]=hashlib.sha256(entry.read_bytes()).hexdigest()
     files={}
     mapping=[]
     for seg in s.segments[first:]:

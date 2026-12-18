@@ -233,6 +233,14 @@ class FormationChanger:
     def _servants(self,seg):
         # 在同一对稳定帧内核对所有未变更的槽位，任何操作后重新取图。
         im=None
+        manual=[m for m in seg.members if m.manual_normal]
+        if manual:
+            im,_=self.expect(self.work_page())
+            self.verify_support(im)
+            for m in manual:
+                if not self._matches(im,m,m.slot):
+                    raise Halt(f"位置 {m.slot} 请先放入 {m.name} 并手动装备「其它五星」。")
+                self.log(f"位置 {m.slot} 保留手动礼装，不核对礼装身份。")
         for m in seg.members:
             if im is None:
                 im,_=self.expect(self.work_page())
@@ -240,6 +248,8 @@ class FormationChanger:
             places=[p for p in range(1,7) if p!=self.support_slot and self._matches(im,m,p)]
             if len(places)>1: raise Halt(f"ID {m.sid} 命中多个编队位置。")
             if places==[m.slot]: continue
+            if m.manual_normal or any(x.slot in places for x in manual):
+                raise Halt("换人涉及手动礼装位置，请先人工核对。")
             self.log(f"核对位置 {m.slot} · {m.name} · {m.sid}")
             if places:
                 if places[0]<m.slot: raise Halt("当前识别与已经核对的位置冲突。")
@@ -306,12 +316,15 @@ class FormationChanger:
     def _grand_change(self,m,im,targets,verify,clearing=False):
         # 空白冠位列不要求额外槽。意外进入三槽时，仅允许修改左侧普通礼装。
         self._protect(im)
-        active=(("normal",targets[0]),)
-        keep_right=None
+        active=() if m.manual_normal else (("normal",targets[0]),)
+        if m.manual_normal and self._wears(im,None,self._grand_box("normal")):
+            raise Halt("手动礼装槽为空，请先装备。")
+        keep_role="normal" if m.manual_normal else "extra"
+        kept=None
         if targets[1] is not None:
             active+=(("extra",targets[1]),)
-        else:
-            keep_right=cut(im,self._grand_box("extra"))[10:-10,15:-15].copy()
+        if m.manual_normal or targets[1] is None:
+            kept=cut(im,self._grand_box(keep_role))[10:-10,15:-15].copy()
         for role,e in active:
             self._protect(im)
             roi=self._grand_box(role)
@@ -333,11 +346,11 @@ class FormationChanger:
             self._protect(im)
             if not self._wears(im,e,roi): raise Halt(f"位置 {m.slot} 的冠位子槽换装未通过复核。")
         self._protect(im)
-        if keep_right is not None:
+        if kept is not None:
             cv,np=vision()
-            now=cut(im,self._grand_box("extra"))[10:-10,15:-15]
-            if float(cv.absdiff(now,keep_right).mean())>8:
-                raise Halt(f"位置 {m.slot} 未安排的报酬提升礼装发生变化，停止确认。")
+            now=cut(im,self._grand_box(keep_role))[10:-10,15:-15]
+            if float(cv.absdiff(now,kept).mean())>8:
+                raise Halt(f"位置 {m.slot} 需保留的礼装发生变化，停止确认。")
         if not clearing and not all(self._wears(im,e,self._grand_box(role)) for role,e in active):
             raise Halt(f"位置 {m.slot} 的已指定子槽复核失败。")
         if verify: self.tap((436,562))
@@ -349,6 +362,9 @@ class FormationChanger:
             normal,extra=self.targets[m]
             im=self._verify_member(m)
             box=equip_box(m.slot)
+            if m.manual_normal and not extra:
+                if self._wears(im,None,box): raise Halt(f"位置 {m.slot} 手动礼装槽为空。")
+                continue
             if not extra and self._wears(im,normal,box): continue
             if not extra and clearing:
                 if self._wears(im,None,box): continue
@@ -413,6 +429,9 @@ class FormationChanger:
         for m in seg.members:
             if not self._matches(im,m,m.slot): raise Halt(f"保存后从者 {m.sid} 复核失败。")
             normal,extra=self.targets[m]
+            if m.manual_normal and not extra:
+                if self._wears(im,None,equip_box(m.slot)): raise Halt(f"位置 {m.slot} 手动礼装槽为空。")
+                continue
             if not extra and not self._wears(im,normal,equip_box(m.slot)):
                 raise Halt(f"保存后位置 {m.slot} 普通礼装复核失败。")
         self.tap(slot_centre(self.support_slot))

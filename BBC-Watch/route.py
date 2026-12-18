@@ -2,6 +2,7 @@
 from pathlib import Path
 import time
 import refill
+from maa_paths import RESOURCES
 from PIL import Image,ImageChops,ImageStat
 import observer as o
 
@@ -101,7 +102,7 @@ def formation(im):
     import cv2,numpy as np
     frame=np.asarray(im.convert('RGB').resize((1280,720)))
     for name,x in [('配置变更',194),('开始任务',1101)]:
-        with Image.open(BASE.parent.parent/'assets/resource/cn/image/battle'/f'{name}.png') as file:
+        with Image.open(RESOURCES/'cn/image/battle'/f'{name}.png') as file:
             template=np.asarray(file.convert('RGB'))
         region=frame[632:720,x-15:x+template.shape[1]+15]
         if cv2.matchTemplate(region,template,cv2.TM_CCOEFF_NORMED).max()<.85: return False

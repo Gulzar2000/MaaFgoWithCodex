@@ -1,16 +1,19 @@
-# BBC-Watch Lite 0.1.5
+# BBC-Watch Lite
 
-面向 Windows x64、国服 FGO、MuMu 的独立桌面调度工具。由 FGOShift 演进，与 [BBC-Watch](https://github.com/Gulzar2000/MaaFgoWithCodex/tree/main/BBC-Watch) 分开运行。没有要求原项目采用这套结构。此包不改动原作者仓库。
+由 [Nekomimi-box](https://github.com/Nekomimi-box) 贡献的 FGOShift 0.1.5 集成版。与 [命令行版](../BBC-Watch/快速开始.md) 共用 MaaFgo 素材，各自保存配置和进度。
 
-## 运行与分享
+## 首次运行
 
-把此目录与 MaaFgo 的 python、agent、resource 放在一起。先用 01_启动.bat，或在 Windows 上运行内嵌 Python 的 gui_app.py。使用方法在先读我.txt。02_离线自测.bat 不连接模拟器。实机调度需要已有的 BBC TCP 服务。
+1. 将本目录放在 MaaFgo 主目录内，或使用本仓库已安装的 BBC-Watch 运行环境。双击 [01_启动.bat](01_启动.bat)，也可使用 [网页版](05_兼容网页版.bat)。源码包不附带独立 EXE。
+2. 示例使用虚构 ID，只用于预览和演练。图库检查请使用规划器导出的完整 CSV。命令行版的精简 example.csv 不适用于 Lite。
+3. 选择含 agent 的 MaaFgo 根目录，设置 BBC 主目录和已有的本机 TCP 接口。启动程序不会安装 TCP 补丁。按 [使用说明](先读我.txt) 取样并核对配队。首次联调保持满仓暂停，仅运行一段一局。完整实机流程尚未验收。
 
-交流时直接发送这个源码 ZIP 即可。若要提 PR，先与维护者确认是否接受新增独立目录。在自己的 fork 创建分支，将 BBC-Watch-Lite 整个目录作为新目录添加到仓库根目录，保留原 BBC-Watch。用 GitHub 的 Compare & pull request 检查只新增此目录，建议先建草稿。无需上传 EXE、个人配置、CSV 排班、设备截图或日志。若此前提交过单独的一人队补丁，先讨论共享模块如何去重。源码包包含 Windows 窗口依赖 DLL，提交前与维护者确认二进制文件及素材的分发许可。
+## 集成行为
 
-建议标题为「新增可选的羁绊排班桌面工具」。建议说明如下。
-
-> 这个独立工具提供排班预览、按编队选择主力及助战策略、截图取样、开刷前检查与进度核对。依赖本机 MaaFgo 和带 TCP 服务的 BBC。请协助评估桌面交互与单主力配队逻辑。尚未完成 Windows + MuMu 端到端验收，满仓整理默认暂停。
+- 自有从者的普通礼装填「其它五星」时，请手动装备并固定该从者位置。不会核对具体礼装名称，冠位额外槽仍按表处理。导出 Chaldea 草稿需改填明确的礼装。
+- 结算截图仅用于交叉核对。缺少可靠的 BBC 完成数时停下对账。满仓整理一次只处理一张，仍满仓时需人工处理。
+- 进度绑定进本截图。旧进度或重新取样后若提示不匹配，先人工核对剩余局数再归档。用户数据默认位于 %LOCALAPPDATA%\FGOShiftData。
+- [02_离线自测.bat](02_离线自测.bat) 使用本机回环端口模拟 BBC，无需打开游戏。
 
 ## 来源和边界
 

@@ -100,7 +100,10 @@ class Signals(unittest.TestCase):
         full=dict(title="脚本停止!",message="从者持有数达上限")
         self.assertTrue(parse_report([full],12).full)
         self.assertIsNone(parse_report([full],12).count)
-        self.assertEqual(parse_report([full],12,7).count,7)
+        self.assertIsNone(parse_report([full],12,7).count)
+        explicit={**full,"message":"从者持有数达上限\n本次完成7局"}
+        self.assertEqual(parse_report([explicit],12,7).count,7)
+        self.assertIsNone(parse_report([explicit],12,6).count)
         self.assertFalse(parse_report([full],12,7).complete)
 
     def test_observe(self):
@@ -190,6 +193,24 @@ class Runner(unittest.TestCase):
         self.e.bbc.run.side_effect=run
 
     def tearDown(self):self.tmp.cleanup()
+
+    def test_missing_result_never_resumes(self):
+        self.c.update(ember="store",return_steps=2)
+        self.results=[parse_report([],3,1,True)]
+        with patch("ember_handler.process") as process:
+            self.e.execute()
+            process.assert_not_called()
+        self.assertEqual(self.calls,[3])
+        self.assertEqual(self.e.p["phase"],"audit")
+        self.assertEqual(self.e.p["completed"],0)
+
+    def test_same_coordinates_new_quest(self):
+        with patch("vision.key_dir",return_value=self.folder):
+            mark=self.folder/"entry.json"
+            store.write_json(mark,dict(xy=[.5,.5],image="A"))
+            before=fingerprint(self.c,self.s)
+            store.write_json(mark,dict(xy=[.5,.5],image="B"))
+            self.assertNotEqual(before,fingerprint(self.c,self.s))
 
     def test_resume_by_route(self):
         self.c.update(ember="store",return_steps=2)
@@ -379,6 +400,24 @@ class LocalMatcher(unittest.TestCase):
         self.assertEqual([x.args[0] for x in f.tap.call_args_list],[(390,310),(839,562)])
         self.assertTrue(all(x.args[2]==GRAND_BOXES["normal"] for x in f._wears.call_args_list))
         f._pick_equip.assert_called_once_with(None)
+
+    def test_manual_normal_only_taps_extra(self):
+        from dataclasses import replace
+        m=replace(ordinary_or_grand(own=True).segments[0].members[2],normal="其它五星")
+        im=self.np.zeros((720,1280,3),dtype=self.np.uint8)
+        f=FormationChanger.__new__(FormationChanger)
+        f.tap,f.log,f._protect,f.return_work,f._pick_equip=[Mock() for _ in range(5)]
+        f._wears=Mock(side_effect=[False,False,True,True])
+        f.expect=Mock(side_effect=[(im,"list"),(im,"grand")])
+        f.c={"direct_edit":True}
+        extra=SimpleNamespace(name=m.grand)
+        f._grand_change(m,im,(None,extra),False)
+        self.assertEqual([x.args[0] for x in f.tap.call_args_list],[(890,310),(839,562)])
+        f._pick_equip.assert_called_once_with(extra)
+        f._wears=Mock(return_value=True)
+        f.tap.reset_mock()
+        with self.assertRaises(Halt): f._grand_change(m,im,(None,extra),False,True)
+        f.tap.assert_not_called()
 
     def test_other_crowned_member_both_slots(self):
         im=self.np.zeros((720,1280,3),dtype=self.np.uint8)
