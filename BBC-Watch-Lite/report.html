@@ -1,0 +1,61 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>羁绊轮换 · 逐段核对</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f2f5f7;color:#203652;font:14px/1.55 "Microsoft YaHei UI","Noto Sans CJK SC",sans-serif;font-variant-numeric:tabular-nums}button,input,select{font:inherit;color:inherit;border:1px solid #cdd8e1;border-radius:7px;padding:8px 12px;background:white}button,select{cursor:pointer}button:hover{background:#ebf6f6}button:disabled{opacity:.45;cursor:default}header{display:flex;align-items:center;justify-content:space-between;gap:15px}h1,h2,p{margin:0}h1{font-size:25px;letter-spacing:1px}h2{font-size:19px}main{max-width:1290px;margin:auto;padding:26px}small,.dim{font-size:12px;color:#63758a}strong{color:#007568}b{font-weight:650}.tag{display:inline-block;border-radius:5px;padding:3px 8px;color:#006d63;background:#ddf5ef;font-size:12px}.gold{color:#85550a;background:#fff0d4}.metrics{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin:19px 0}.metrics div,article,aside{border:1px solid #dce5ea;background:white;border-radius:12px;min-width:0}.metrics div{padding:13px 18px;color:#5b7186}.metrics b{font-size:26px;line-height:1.3;display:block;color:#1a3451}.area{display:grid;grid-template-columns:235px minmax(0,1fr);gap:16px}aside{padding:13px;display:flex;flex-direction:column;gap:9px}aside input,aside select{width:100%;min-width:0}.seglist{height:485px;overflow:auto;padding-right:3px}.seglist button{width:100%;border:0;text-align:left;margin:1px 0;display:grid;grid-template-columns:56px 1fr auto;align-items:center;gap:4px;padding:10px}.seglist .selected{background:#e2f3f0;color:#005e54;font-weight:bold;box-shadow:inset 3px 0 #097e70}.seglist strong{font-size:11px}article{padding:20px;align-self:start}.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.space{justify-content:space-between}.scroll{overflow:auto}table{width:100%;border-collapse:collapse;margin:18px 0;text-align:left;font-size:13px}th{background:#eff4f7;font-weight:500;color:#53697f;white-space:nowrap}td,th{padding:12px 8px;border-bottom:1px solid #e6edf0}td:first-child{color:#64758a;text-align:center}td:nth-child(2){min-width:130px;max-width:195px}td:nth-child(3),td:nth-child(4){min-width:105px}td small{display:block}td i{margin-left:4px;font-size:11px;color:#00776b;font-style:normal;white-space:nowrap}details{padding:12px 0;border-top:1px solid #dfe6ed}summary{cursor:pointer;font-weight:600}details p{padding-top:6px}.tip{background:#f0f6f6;border-radius:8px;padding:12px;margin-bottom:15px}.foot{font-size:12px;color:#617489;margin-top:14px}.action{display:flex;flex-wrap:wrap;gap:6px;padding-top:9px}.action button{font-size:12px;padding:6px}body.embedded{background:white}body.embedded main{padding:2px}body.embedded header{display:none}body.embedded .metrics{margin:0 0 12px}
+@media(max-width:930px){main{padding:14px}.area{grid-template-columns:1fr}.seglist{height:110px;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}article{padding:13px}.metrics{gap:5px}.metrics div{padding:7px;font-size:12px}.metrics b{font-size:20px}}
+@media(max-width:570px){.metrics{grid-template-columns:repeat(3,1fr)}h1{font-size:20px}header{display:block}h2{font-size:17px}.row button{padding:6px}.seglist{height:90px}td{padding:8px 5px}}
+</style>
+<main><header><div><h1>羁绊轮换 <span class="tag">只读核对</span></h1><p class="dim" id="filename"></p></div><small>可离线查看 · 不会连接模拟器</small></header>
+<div class="metrics" id="metrics"></div><div class="area">
+<aside><input id="query" aria-label="搜索" placeholder="搜索从者、ID 或礼装"><select id="filter" aria-label="筛选段落"><option value="all">全部段落</option><option value="normal">普通助战</option><option value="grand">冠位助战</option><option value="extra">自有从者需冠位礼装</option><option value="regular">自有从者仅普通礼装</option><option value="dream">需要核对梦火</option><option value="off">关闭茶壶</option><option value="empty">普通礼装为空</option><option value="alias">含同名从者</option></select>
+<div class="row"><input type="number" min="1" style="flex:1" id="game" aria-label="局号" placeholder="输入局号"><button id="jump">定位</button></div>
+<small id="count"></small><div id="list" class="seglist"></div></aside>
+<article><div id="detail"></div><details id="aliases"><summary id="acount"></summary><p id="same"></p></details><details id="dreams"><summary id="dcount"></summary><div id="dp" class="action"></div></details>
+<p class="foot" id="foot"></p></article></div></main>
+<script>
+const $=s=>document.getElementById(s);
+const esc=x=>String(x??'').replace(/[&<>"']/g,v=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[v]));
+const data=/*DATA*/null;
+if(self!==top)document.body.classList.add('embedded');
+const groups=data.groups,similar=data.similar;
+const dream=groups.flatMap((s,i)=>s.needs.map(x=>[i,s.last,...x]));
+$('filename').textContent=data.file+'  ·  '+data.teams.join('、');
+$('metrics').innerHTML=[['总局数',data.total],['执行段',groups.length],['使用茶壶',data.tea+' 局'],['自有从者 ID',data.ids],['梦火候选',dream.length+' 人次']].map(([a,b])=>'<div>'+a+'<b>'+b+'</b></div>').join('');
+$('acount').textContent='同名从者核对（'+Object.keys(similar).length+' 组）';
+$('same').innerHTML=Object.entries(similar).map(([n,a])=>esc(n)+'　'+a.map(x=>esc(x[1])+' '+esc(x[0])).join('　/　')).join('<br>');
+$('dcount').textContent='梦火候选（'+new Set(dream.map(a=>a[0])).size+' 个段末）';
+$('dp').innerHTML=dream.map(([i,l,sid,n,level])=>'<button data-i="'+i+'">第 '+l+' 局 · '+esc(n)+' Lv.'+level+'</button>').join('');
+$('foot').textContent='普通礼装留空表示卸下并复核。共 '+data.empty+' 个空槽记录。冠位礼装留空时不操作额外槽。正式助战由 BBC 筛选。';
+let active=0,shown=[];
+const eq=(text,blank)=>text?esc(text).replace(/\s*[·•]\s*满破$/,'<i>满破</i>'):'<span class="dim">'+blank+'</span>';
+function render(){
+ const g=groups[active];if(!g){$('detail').innerHTML='<p class="tip">没有匹配的段落，请调整筛选条件。</p>';return}
+ let ix=shown.indexOf(active),r=g.support;
+ let own=g.grand_slots.length?'自有冠位礼装 · 第 '+g.grand_slots.join('、')+' 位':'自有从者仅普通礼装';
+ let friend=r?'<tr><td>'+g.support_slot+'</td><td><b>'+esc(r['从者'])+'</b><small>由 BBC 筛选</small></td><td>'+eq(r['普通礼装'],'未指定')+'</td><td>'+eq(r['冠位礼装'],'未指定')+'</td><td>—</td><td>—</td></tr>':'';
+ let cards=g.members.map(m=>'<tr><td>'+m.slot+'</td><td><b>'+esc(m.name)+'</b><small>'+esc(m.job)+' · '+esc(m.sid)+'</small>'+(m.form?'<span class="tag">'+esc(m.form)+'</span>':'')+'</td><td>'+eq(m.normal,'卸下，留空')+(m.condition?'<small>'+esc(m.condition)+'</small>':'')+'</td><td>'+eq(m.grand,'—')+'</td><td>'+esc(m.bond)+'</td><td>'+esc(m.level||'—')+(m.maxed?'<small>满羁绊</small>':m.met?'<small>达标</small>':'')+'</td></tr>');
+ if(friend)cards.splice(g.support_slot-1,0,friend);
+ let rows=cards.join('');
+ $('detail').innerHTML='<div class="row space"><h2>第 '+(active+1)+' 段　'+(g.first===g.last?'第 '+g.first+' 局':'第 '+g.first+'～'+g.last+' 局')+'</h2><div class="row"><button id="prev" '+(ix<=0?'disabled':'')+'>上一段</button><button id="next" '+(ix>=shown.length-1?'disabled':'')+'>下一段</button></div></div><div class="row"><span>'+esc(g.team)+' · '+g.count+' 局</span><span class="tag">第 '+g.support_slot+' 位 · '+esc(g.support_kind)+'</span><span class="tag">'+esc(own)+'</span><span class="tag '+(g.tea?'gold':'')+'">茶壶'+(g.tea?'开':'关')+'</span></div><div class="scroll"><table><thead><tr><th>位置</th><th>从者 / ID</th><th>普通礼装</th><th>冠位礼装</th><th>有效羁绊</th><th>段末</th></tr></thead><tbody>'+rows+'</tbody></table></div><div class="tip">'+(g.needs.length?'梦火候选　'+g.needs.map(([sid,n,l])=>'<strong>'+esc(n)+' · '+esc(sid)+' · Lv.'+l+'</strong>').join('，'):'本段没有明确的 10～14 级梦火候选。')+(g.unknown.length?' 需核实 '+esc(g.unknown.join('、')):'')+'</div>';
+ if(!g.grand_slots.length && g.support_kind!=='冠位助战') $('detail').querySelectorAll('tr').forEach(row=>row.cells[3].remove());
+ $('prev').onclick=()=>select(shown[ix-1]);$('next').onclick=()=>select(shown[ix+1]);
+}
+function select(i){
+ active=i;render();document.querySelectorAll('#list button').forEach(b=>b.classList.toggle('selected',+b.dataset.i===i));
+ let b=document.querySelector('#list .selected');if(b){let a=$('list');if(b.offsetTop-a.offsetTop<a.scrollTop||b.offsetTop-a.offsetTop+b.offsetHeight>a.scrollTop+a.clientHeight)a.scrollTop=b.offsetTop-a.offsetTop-45}
+}
+function refresh(i){
+ let q=$('query').value.trim().toLowerCase(),f=$('filter').value;
+ shown=groups.map((g,i)=>i).filter(i=>{let g=groups[i];return (f==='all'||(f==='normal'&&g.support_kind==='普通助战')||(f==='grand'&&g.support_kind==='冠位助战')||(f==='extra'&&g.grand_slots.length)||(f==='regular'&&!g.grand_slots.length)||(f==='dream'&&g.needs.length)||(f==='off'&&!g.tea)||(f==='empty'&&g.members.some(m=>!m.normal))||(f==='alias'&&g.members.some(m=>Object.hasOwn(similar,m.name))))&&(!q||JSON.stringify(g).toLowerCase().includes(q))});
+ $('count').textContent='显示 '+shown.length+' / '+groups.length+' 段';
+ $('list').innerHTML=shown.map(j=>'<button data-i="'+j+'"><small>第 '+(j+1)+' 段</small><span>'+groups[j].key.replace('-','–')+' 局</span><strong>'+(groups[j].needs.length?'梦火':'')+'</strong></button>').join('');
+ select(shown.includes(i)?i:shown[0]);
+}
+function go(i){$('query').value='';$('filter').value='all';refresh(i)}
+$('query').oninput=$('filter').onchange=()=>refresh(active);
+$('list').onclick=e=>{let b=e.target.closest('button');if(b)select(+b.dataset.i)};
+$('dp').onclick=e=>{let b=e.target.closest('button');if(b)go(+b.dataset.i)};
+$('jump').onclick=()=>{let n=Number($('game').value),i=groups.findIndex(x=>x.first<=n&&x.last>=n);if(i>=0&&Number.isInteger(n))go(i);else $('count').textContent='请输入 1～'+data.total+' 的局号。'};
+$('game').onkeydown=e=>{if(e.key==='Enter')$('jump').click()};
+refresh(0);
+</script></html>
