@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 def load_classes(path, names, namespace):
     # 隔离模块启动副作用（Agent注册、单例、覆盖运行中的BBC日志）。
     tree = ast.parse(path.read_text(encoding="utf-8"))
-    classes = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name in names]
+    classes = [n for n in tree.body if isinstance(n, (ast.ClassDef, ast.FunctionDef)) and n.name in names]
     for node in classes:
         node.decorator_list = []
     future = ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0)
@@ -24,7 +24,7 @@ def load_classes(path, names, namespace):
 
 
 def server_namespace(page):
-    return load_classes(ROOT / "bbcdll/bbc_tcp_server.py", {"BattleControlAPI", "StatusAPI"}, {
+    return load_classes(ROOT / "bbcdll/bbc_tcp_server.py", {"BattleControlAPI", "StatusAPI", "_connected_serial"}, {
         "get_bb_page": lambda: page, "ensure_imports": lambda: None,
         "CT": NS(Scale=1.5, LongEffectOn=False, SettingOn=False),
         "Battle": object(), "_log": Mock(),
@@ -50,6 +50,20 @@ class ServerStartTests(unittest.TestCase):
         self.page = fake_page()
         self.ns = server_namespace(self.page)
         self.api = self.ns["BattleControlAPI"]
+
+    def test_status_reads_shared_android_controller(self):
+        android = NS(adb=NS(serialno="127.0.0.1:16384"))
+        self.page.device.available = True
+        self.page.device.snapshotDevice = self.page.device.operateDevice = android
+        self.page.battletype = NS(get=lambda: "repeat")
+        self.page.appleSet = NS(appleType="gold", runTimes=NS(get=lambda: 2))
+        self.ns["popup_event_queue"] = None
+        self.ns["ensure_imports"] = Mock(side_effect=lambda: self.ns.update(CT=NS(BATTLE_TYPE=["repeat"])))
+        status = self.ns["StatusAPI"].get_status()
+        self.assertEqual(status["device_info"]["serialno"], android.adb.serialno)
+        self.assertEqual(status["battle_settings"]["run_times"], 2)
+        self.page.device.operateDevice = NS()
+        self.assertEqual(self.ns["StatusAPI"].get_status()["device_info"]["serialno"], "")
 
     def test_direct_callback_is_scheduled_and_uses_logical_center(self):
         result = self.api.start_battle()

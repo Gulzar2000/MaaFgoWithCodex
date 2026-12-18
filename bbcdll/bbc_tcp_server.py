@@ -306,7 +306,7 @@ class ConnectionAPI:
             task_name = str(getattr(page.device, 'taskName', ''))
 
             device_type = type(page.device).__name__
-            serialno_str = str(getattr(page.device, 'serialno', ''))
+            serialno_str = _connected_serial(page.device)
 
             # 获取模拟器连接参数（从实际设备对象获取）
             emulator_params = {}
@@ -496,6 +496,7 @@ class BattleSettingsAPI:
 
     @staticmethod
     def get_settings():
+        ensure_imports()
         page = get_bb_page()
         if page is None:
             return {'success': False, 'error': 'BBC window not ready'}
@@ -613,9 +614,22 @@ class BattleControlAPI:
         return {'success': False, 'error': 'Resume not implemented'}
 
 
+def _connected_serial(device):
+    # BBC 3.95 wraps the Android controller in FGOdevice.
+    capture = getattr(device, 'snapshotDevice', None)
+    touch = getattr(device, 'operateDevice', None)
+    if capture is None or capture is not touch:
+        return str(getattr(device, 'serialno', '') or '')
+    for endpoint in (getattr(capture, 'adb', None), capture):
+        serial = getattr(endpoint, 'serialno', None)
+        if serial:
+            return str(serial)
+    return ''
+
 class StatusAPI:
     @staticmethod
     def get_status():
+        ensure_imports()
         page = get_bb_page()
         if page is None:
             return {
@@ -634,7 +648,7 @@ class StatusAPI:
             device_running = bool(getattr(page.device, 'running', False))
             task_name = str(getattr(page.device, 'taskName', ''))
             device_type = type(page.device).__name__
-            serialno_str = str(getattr(page.device, 'serialno', ''))
+            serialno_str = _connected_serial(page.device)
 
             battle_settings = {}
             try:
