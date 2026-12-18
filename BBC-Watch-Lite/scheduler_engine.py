@@ -24,6 +24,9 @@ def fingerprint(c,s):
     entry=key_dir(c)/"entry.json"
     if entry.is_file():
         record["entry_sha256"]=hashlib.sha256(entry.read_bytes()).hexdigest()
+    duel=key_dir(c)/"duel.json"
+    if duel.is_file():
+        record["duel_sha256"]=hashlib.sha256(duel.read_bytes()).hexdigest()
     files={}
     mapping=[]
     for seg in s.segments[first:]:

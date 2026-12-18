@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from maa_bridge import Maa
 from profile_cn import list_type,GRAND_POINTS,GRAND_BOXES,is_grand,is_confirm,support_badges,equip_star,is_support,first_support_button
-from adb_viewport import vision
+from adb_viewport import BlankFrame,vision
 from catalog import Catalog,servant_box,equip_box,slot_centre
 from vision import match,cut,centre,box_at,validate_grand
 
@@ -33,7 +33,11 @@ def support_target(im,view):
     maa=view.locate(im,FIRST,(1020,165,195,187),.85,top=True)
     if local and maa and max(abs(a-b) for a,b in zip(local,maa))>30:
         return None
-    return local or maa
+    # 冠位战的“助战编入确认”只打开详情。用它定位，点击同一行的头像。
+    button=local or maa
+    if not button or not (1100<=button[0]<=1170 and 204<=button[1]<=303):
+        return None
+    return (127,button[1]+42)
 
 class InventoryFull(Exception): pass
 class Halt(RuntimeError): pass
@@ -71,7 +75,12 @@ class FormationChanger:
         deadline=time.monotonic()+timeout
         previous=None
         while time.monotonic()<deadline:
-            im=self.frame()
+            try:
+                im=self.frame()
+            except BlankFrame:
+                previous=None
+                time.sleep(.25)
+                continue
             current=fn(im)
             if current and current==previous: return im,current
             previous=current
@@ -107,10 +116,28 @@ class FormationChanger:
     def enter(self):
         self.expect("map")
         self.tap(centre(self.c["entry"]))
+        if "duel" in self.v.marks:
+            def destination(im):
+                if self.page(im)=="support": return "support"
+                if self.v.marked(im,"duel"): return "duel"
+            _,state=self.wait(destination,"已取样的冠位战确认或助战页",16)
+            if state=="support": return
+            self.tap((840,564))
         self.expect("support",timeout=16)
 
     def leave(self):
-        im,state=self.expect("repeat","map",timeout=16)
+        if "loot" in self.v.marks:
+            def destination(im):
+                page=self.page(im)
+                if page in ("repeat","map"): return page
+                if self.v.marked(im,"loot"):
+                    return self.v.locate(im,"battle/下一步.png",(930,590,350,110),.88)
+            im,state=self.wait(destination,"战利品、连续出击或地图",16)
+            if isinstance(state,tuple):
+                self.tap(state)
+                im,state=self.expect("repeat","map",timeout=16)
+        else:
+            im,state=self.expect("repeat","map",timeout=16)
         if state=="repeat":
             # 拒绝只凭通用关闭按钮点击。
             self.tap(self.v.locate(im,CLOSE,(130,430,550,270),.88))
@@ -407,7 +434,7 @@ class FormationChanger:
         self.support_slot=seg.support_slot
         self.log(f"第 {self.support_slot} 位 · {seg.support_kind}。自有冠位礼装位置 · {list(seg.grand_slots) or '无'}。")
         self.expect("support")
-        _,point=self.wait(lambda im:support_target(im,self.v),"首行助战编入确认",timeout=10)
+        _,point=self.wait(lambda im:support_target(im,self.v),"首行助战头像",timeout=10)
         self.tap(point)
         im,_=self.expect("confirm",timeout=18)
         self.verify_support(im)

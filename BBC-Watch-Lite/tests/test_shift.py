@@ -91,6 +91,7 @@ class Signals(unittest.TestCase):
     def test_normal(self):
         p=dict(title="脚本停止！",type="showwarning",message="页面0任务结束！\n已完成设定次数脚本任务！")
         self.assertTrue(parse_report([p],8).complete)
+        self.assertTrue(parse_report([{**p,"message":"页面0任务结束！\n已完成设定次数刷本任务！"}],1).complete)
         self.assertIsNone(parse_report([p],8,5).count)
         self.assertIsNone(parse_report([{**p,"message":"任务停止"}],8).count)
         self.assertIsNone(parse_report([{**p,"message":"疑似游戏已闪退"}],8).count)
@@ -437,6 +438,54 @@ class LocalMatcher(unittest.TestCase):
         self.assertEqual([x.args[0] for x in f._pick_equip.call_args_list],[None,extra])
 
 class SupportTypes(unittest.TestCase):
+    def test_loot_only_taps_next_and_close(self):
+        f=FormationChanger.__new__(FormationChanger)
+        f.v=Mock(marks={"loot":True})
+        f.v.marked.return_value=True
+        f.v.locate.side_effect=[(1100,636),(1100,636),(440,550)]
+        f.frame=Mock(return_value="loot")
+        f.page=Mock(return_value="")
+        f.tap=Mock()
+        f.expect=Mock(side_effect=[("prompt","repeat"),("map","map")])
+        with patch("formation_changer.time.sleep"):
+            f.leave()
+        self.assertEqual([c.args[0] for c in f.tap.call_args_list],[(1100,636),(440,550)])
+
+    def test_transition_resets_two_frame_check(self):
+        from adb_viewport import BlankFrame
+        f=FormationChanger.__new__(FormationChanger)
+        f.frame=Mock(side_effect=["A",BlankFrame(),"A","A"])
+        with patch("formation_changer.time.sleep"):
+            self.assertEqual(f.wait(lambda im:im,"test"),("A","A"))
+        self.assertEqual(f.frame.call_count,4)
+        f.frame=Mock(side_effect=ValueError("wrong viewport"))
+        with self.assertRaises(ValueError): f.wait(lambda im:im,"test")
+
+    def test_duel_rejects_different_title_and_cost(self):
+        from vision import Vision,duel_signature
+        _,np=vision()
+        im=np.zeros((720,1280,3),dtype=np.uint8)
+        v=Vision.__new__(Vision)
+        v.marks={"duel":([.65,.78],None,duel_signature(im))}
+        im[310:330,685:735]=255
+        self.assertTrue(v.marked(im,"duel"))
+        for x,y in [(803,115),(745,270),(810,556)]:
+            changed=im.copy()
+            changed[y:y+10,x:x+5]=255
+            self.assertFalse(v.marked(changed,"duel"))
+
+    def test_portrait_not_grand_details(self):
+        from formation_changer import support_target
+        view=Mock()
+        view.locate.return_value=(1134,235)
+        with patch("formation_changer.support_page",return_value=True), patch("formation_changer.first_support_button",return_value=(1134,235)) as first:
+            self.assertEqual(support_target(None,view),(127,277))
+            view.locate.return_value=(1134,300)
+            self.assertIsNone(support_target(None,view))
+            first.return_value=None
+            view.locate.return_value=(1134,435)
+            self.assertIsNone(support_target(None,view))
+
     def test_independent_four_combinations(self):
         from formation_changer import template_set,GRAND
         from report import summary

@@ -165,7 +165,7 @@ class App:
                     v=Vision(c)
                     if support_page(self.im,v):
                         point=support_target(self.im,v)
-                        page="助战选择页 · "+(f"首行编入按钮位于 {point}，未点击" if point else "未定位首行编入按钮")
+                        page="助战选择页 · "+(f"首行头像点击位置 {point}，未点击" if point else "未定位首行助战")
                 return dict(page=page,point=point,png=base64.b64encode(encode_png(self.im)).decode(),shot=self.last[1],box=vars(device.viewport))
             if op=="mark":
                 from config_store import valid_xy

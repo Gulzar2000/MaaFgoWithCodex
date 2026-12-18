@@ -36,13 +36,16 @@ class Viewport:
         if box.shape[:2]==(720,1280):return box
         return cv.resize(box,(1280,720),interpolation=cv.INTER_AREA if self.w>=1280 else cv.INTER_LINEAR)
 
+class BlankFrame(ValueError):
+    """切页过渡帧。不得用它定位或重放上一次点击。"""
+
 def infer_viewport(im):
     """取长边两端连续黑色或蓝色边带，兼容不对称及四周加框。"""
     cv,np=vision()
     h,w=im.shape[:2]
     if w<h or h<180: raise ValueError(f"需要完整的横屏截图，当前为 {w}×{h}。")
     small=cv.resize(im,(min(480,w),min(270,h)),interpolation=cv.INTER_AREA)
-    if cv.meanStdDev(small)[1].max()<6: raise ValueError("截到纯色或黑屏，请等待游戏显示。")
+    if cv.meanStdDev(small)[1].max()<6: raise BlankFrame("截到纯色或黑屏，请等待游戏显示。")
     def bands_for(a):
         b,g,r=cv.split(a)
         blue=(b.astype('int16')>r.astype('int16')+15)&(b.astype('int16')>=g.astype('int16')+4)

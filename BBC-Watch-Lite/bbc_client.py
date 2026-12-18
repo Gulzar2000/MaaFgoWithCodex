@@ -74,7 +74,7 @@ def parse_report(messages,expected,observed=0,screen_full=False):
         text=str(p.get("message","")).strip()
         normalized=re.sub(r"\s+","",text).replace("！","!")
         if (title.strip().rstrip("！!")=="脚本停止" and
-            re.fullmatch(r"页面[0-9]+任务结束!已完成设定次数脚本任务!",normalized) and
+            re.fullmatch(r"页面[0-9]+任务结束!已完成设定次数(?:脚本|刷本)任务!",normalized) and
             p.get("type") in ("showwarning","showinfo")):
             # 该消息只在已见本次 FGObattle 运行且随后稳定停止时使用。
             counts.add(expected)

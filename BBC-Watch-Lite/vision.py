@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib, time
 from pathlib import Path
 from config_store import DATA,resource_root,atomic
-from adb_viewport import vision,encode_png,load_png
+from adb_viewport import BlankFrame,vision,encode_png,load_png
 
 def centre(xy):
     return (round(xy[0]*1279),round(xy[1]*719))
@@ -19,8 +19,14 @@ def cut(im,box):
 def key_dir(c):
     return DATA/"marks"/hashlib.sha256(c["serial"].strip().encode()).hexdigest()[:16]
 
+def duel_signature(im):
+    # 1280×720 冠位战 AP 弹窗，排除当前 AP 与活动倒计时。
+    _,np=vision()
+    return np.vstack([cut(im,box) for box in (
+        (435,99,410,38),(370,258,410,38),(635,538,410,52))])
+
 def save_mark(c,kind,im,xy):
-    if kind not in {"route1","route2","route3","route4","route5","entry","full","battle","result","mlb","mlb_team","mash","normal","fixed","extra","empty","remove"}:
+    if kind not in {"route1","route2","route3","route4","route5","entry","duel","loot","full","battle","result","mlb","mlb_team","mash","normal","fixed","extra","empty","remove"}:
         raise ValueError("未知取样类型。")
     if kind in ("normal","fixed","extra"):
         trial={**c["grand"],kind:xy}
@@ -30,6 +36,17 @@ def save_mark(c,kind,im,xy):
     if kind.startswith("route"): w,h=240,76
     box=box_at(centre(xy),w,h)
     crop=cut(im,box)
+    if kind=="loot":
+        x,y=centre(xy)
+        if not (120<=x<=325 and 35<=y<=72):
+            raise ValueError("请在战利品页左上角点「获得的战利品」文字。")
+        box=(110,35,234,38)
+        crop=cut(im,box)
+    if kind=="duel":
+        x,y=centre(xy)
+        if not (778<=x<=901 and 545<=y<=582):
+            raise ValueError("请在冠位战 AP 确认弹窗点右侧「任务开始」文字中心。")
+        crop=duel_signature(im)
     if float(crop.std(axis=(0,1)).max())<12: raise ValueError("该处颜色太单一。请点击有明显文字或图案的区域。")
     path=key_dir(c)
     if kind in ("mlb","mlb_team"):
@@ -77,7 +94,7 @@ class Vision:
         self.cache={}
         self.resolved={}
         path=key_dir(c)
-        for kind in ("route1","route2","route3","route4","route5","entry","battle","result","full","fixed","empty","remove","mash"):
+        for kind in ("route1","route2","route3","route4","route5","entry","duel","loot","battle","result","full","fixed","empty","remove","mash"):
             p=path/(kind+".json")
             if p.is_file():
                 d=read_json(p)
@@ -112,6 +129,12 @@ class Vision:
             if overflow(im): return True
         if kind not in self.marks: return False
         xy,box,t=self.marks[kind]
+        if kind=="duel":
+            cv,np=vision()
+            sample=duel_signature(im)
+            if sample.shape!=t.shape: return False
+            diff=cv.absdiff(sample,t)
+            return diff.mean()<5 and np.count_nonzero(diff.max(axis=2)>65)<=22
         x,y,w,h=box
         x0=max(x-6,0)
         y0=max(y-6,0)
@@ -132,7 +155,12 @@ class BattleObserver:
         self.hits=0
 
     def observe(self):
-        im=self.device.shot()
+        try:
+            im=self.device.shot()
+        except BlankFrame:
+            self.history=""
+            self.hits=0
+            return
         b=self.view.marked(im,"battle")
         r=self.view.marked(im,"result")
         if b and r: raise RuntimeError("战斗与结算特征同时出现，请重新取样。")
