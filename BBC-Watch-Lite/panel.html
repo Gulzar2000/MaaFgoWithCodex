@@ -1,0 +1,231 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BBC-Watch Lite · 羁绊轮换</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff4f7;color:#213653;font:14px/1.55 "Microsoft YaHei UI","Noto Sans CJK SC",sans-serif}header{background:#182e48;color:#fff}header>div,main{max-width:1340px;margin:auto;padding:20px 26px}header>div,.row,nav{display:flex;align-items:center;gap:10px;flex-wrap:wrap}header>div{justify-content:space-between}h1,h2,p{margin:0}h1{font-size:22px;font-weight:600}h2{font-size:17px;margin-bottom:13px}header small{color:#bacad7;font-size:12px;margin-left:9px}header button{background:transparent;color:white;border-color:#5c7187}button,input,select{color:inherit;font:inherit;border-radius:7px;border:1px solid #c9d6df;background:#fff;min-height:38px;padding:7px 13px}input[type=checkbox]{min-height:0;margin:0 5px 0 0;accent-color:#06776a}label{display:flex;align-items:center;gap:4px}button,select{cursor:pointer}button:hover{background:#e8f6f3;color:#12695e}button:disabled{opacity:.48;cursor:default}button.main{background:#077769;border:1px solid #077769;color:white}button.danger{background:#a93638;color:white;border-color:#a93638}.sub{font-size:12px;color:#577084;overflow-wrap:anywhere}.grow{flex:1;min-width:140px}.section,article{background:#fff;border:1px solid #d9e3ea;border-radius:12px;padding:18px;margin:0 0 13px}nav{gap:4px;margin-bottom:14px;border-bottom:1px solid #cedae3}nav button{border:0;background:none;padding:10px 16px;border-bottom:3px solid transparent;border-radius:0}nav .sel{color:#00685c;font-weight:bold;border-color:#06776a}.pill{background:#254961;color:#bdeadd;border-radius:16px;padding:5px 12px;font-size:12px}.muted{color:#698398}.notice{background:#fff4dd;border:1px solid #f1daaf;padding:12px;color:#82560f;border-radius:9px;margin-bottom:14px}.ok{background:#e1f3ef;border-color:#cae6df;color:#155d56}.bad{background:#fff0ef;color:#8b3033;border-color:#f9c0bd}.notice:empty{display:none}#message{white-space:pre-wrap;overflow-wrap:anywhere;position:sticky;z-index:3;top:5px;box-shadow:0 1px 4px #20334b08}#message:not(:empty):after{content:" ×";float:right;cursor:pointer}.field{display:grid;grid-template-columns:150px minmax(100px,1fr) auto;align-items:center;gap:8px;margin:10px 0}.field input{width:100%;min-width:0}button.tiny{font-size:12px;padding:5px 9px;min-height:30px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:13px}section[hidden],[hidden]{display:none!important}article{min-width:0}iframe{width:100%;height:850px;border:0;border-radius:6px}#screen{width:100%;display:block;cursor:crosshair}#pickbox{position:relative;margin-top:12px}#dot{position:absolute;color:#ffde46;width:22px;height:22px;border:3px solid currentColor;border-radius:50%;box-shadow:0 0 0 2px #333;transform:translate(-50%,-50%);pointer-events:none}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.8 Consolas,"Microsoft YaHei",monospace;color:#d7edf0;background:#182e48;padding:15px;border-radius:8px;min-height:156px;height:300px;overflow:auto;margin:8px 0}input[type=number]{width:105px}.gap{margin-top:12px}.steps{display:grid;gap:8px;grid-template-columns:repeat(3,1fr);margin:18px 0}.steps div{background:#f3f7fa;border-radius:8px;padding:16px;line-height:1.9}.steps b{display:block;color:#08766b}.steps small{font-size:13px;color:#4d647d}hr{border:none;border-top:1px solid #e1e9ed;margin:16px 0}footer{font-size:12px;color:#63748b;overflow-wrap:anywhere}.push{margin-left:auto}#status{white-space:pre-wrap}#markinfo{line-height:2}.w{max-width:100%}
+@media(max-width:950px){.grid,.steps{grid-template-columns:1fr}main,header>div{padding:14px}.field{grid-template-columns:112px minmax(70px,1fr) auto}nav button{padding:9px}.field input{width:100%}iframe{height:1120px}}
+#assistbox{position:absolute;pointer-events:none;width:8.2%;height:7.7%;border:3px solid #ffe260;box-shadow:0 0 0 2px #172d4a;border-radius:6px;transform:translate(-50%,-50%)}#alertrow{padding:13px 18px}#inspectnote{margin-top:10px;white-space:pre-line}#inspectnote:empty{display:none}
+[hidden]{display:none!important}summary{cursor:pointer;color:#1d536e;font-weight:600}
+#quick h2{margin:0}.checkrow{padding:9px 0;border-top:1px solid #e1ebee;display:grid;grid-template-columns:114px 1fr auto;align-items:center;gap:10px}
+#quickTeams>div{display:grid;grid-template-columns:minmax(75px,auto) minmax(90px,1fr) auto minmax(140px,auto);gap:10px;align-items:center;margin-top:12px}
+#quickTeams input,#quickTeams select{min-width:0;width:100%}.good{color:#067762}.fix{color:#a44b16}
+#quick{border-left:4px solid #098473}#checklist:not(:empty){margin-top:12px}#file{overflow-wrap:anywhere}
+@media(max-width:820px){#quickTeams>div{grid-template-columns:1fr 1.8fr}#quickTeams button{order:3}}
+</style>
+<header><div><h1>BBC-Watch Lite <small id="version"></small></h1><div class="row"><span class="pill" id="busy">本机运行</span><button id="save">保存设置</button><button id="exit">退出面板</button></div></div></header>
+<main>
+<nav id="nav"><button class="sel" data-to="schedule">排班与配队</button><button data-to="device">模拟器与取样</button><button data-to="team">BBC 设置</button><button data-to="run">运行与记录</button></nav>
+<div id="message" class="notice ok" role="status"></div>
+<section id="schedule">
+<article><div class="row"><b>排班表</b><input id="csv" class="grow" placeholder="选择羁绊轮换.csv，或粘贴路径"><button id="csvPick">选择文件</button><button id="preview" class="main">读取排班</button><button id="sample">查看示例</button></div>
+<div class="row gap"><label><input type="checkbox" id="latest">每次读取目录中最新的「羁绊轮换*.csv」</label><small class="sub" id="file"></small><button class="push tiny" id="rehearse">只演练，不操作游戏</button></div></article>
+<article id="welcome"><h2>先核对排班，再连接模拟器</h2><p>选择 CSV 即可核对每段的从者 ID、两种礼装和茶壶开关。第一次可以只看示例。</p>
+<div class="steps"><div><b>1　读取 CSV</b><small>保留原有顺序，检查局数和位置。可以按姓名、ID 或礼装查找。</small></div><div><b>2　截图测速</b><small>切到“模拟器与取样”，填写 MuMu 的 ADB 地址，测量截图和五槽识图的耗时。</small></div><div><b>3　绑定 BBC</b><small>每个编队名选一份 BBC 文件。前排占位只在 BBC 中使用，游戏内按 CSV 换人。</small></div></div>
+<div class="notice">这是联调版。排班核对和演练都不会点击游戏。满仓默认暂停。首次请只测一段。</div></article>
+<article id="quick" hidden><div class="row"><h2 id="quickTitle"></h2><button class="push tiny" id="gotoTeam">更多配队设置</button></div>
+<div id="quickTeams"></div><div class="row gap"><small id="scope" class="sub"></small>
+<button class="push main" id="checkAll">检查并保存</button><button id="gotoRun">前往运行 →</button></div><div id="checklist" aria-live="polite"></div></article>
+<article id="loaded" hidden><iframe title="排班详情" id="report"></iframe><p class="sub" id="reportPath"></p></article>
+</section>
+<section id="device" hidden>
+<article><h2>本机路径与 MuMu</h2><div id="devicePaths"></div><div class="row gap"><label>设备地址</label><input id="serial" class="grow" placeholder="127.0.0.1:实例端口"><button id="detect">查找设备</button><select id="devices" hidden aria-label="已连接的模拟器"></select><label><input type="checkbox" id="connect">先用 ADB 连接</label><button id="localcheck">检查本机图库</button><button id="bench">只读测速</button><button id="zoom">仅测试列表缩放</button><button class="main" id="shot">截取当前画面</button></div>
+<p class="sub gap">速度测试按起始段检测五个位置。请把游戏停在队伍确认页。识图分数接近 1 表示更像目标卡面，分数低也可能是当前队伍与排班不同。</p></article>
+<article><h2>取样与校准</h2><div class="row"><select id="kind" class="w"></select><span id="coords" class="sub"></span></div><p class="sub gap" id="hint"></p><p id="markinfo" class="sub"></p><div id="pickbox"><img alt="点击截图标记目标" id="screen" hidden><span id="dot" hidden></span><span id="assistbox" hidden></span></div>
+<p class="sub gap">取样只保存特征和归一化位置，不会点击游戏。可用任何冠位从者检查三槽弹窗。普通关卡不需提供冠位截图。</p></article>
+</section>
+<section id="team" hidden>
+<article><h2>BBChannel 连接</h2><div id="bbcPaths"></div><div class="row gap"><label>地址 <input id="host" size="14"></label><label>端口 <input type="number" id="port" min="1" max="65535"></label><button id="bbc">只读检查连接</button></div>
+<p class="sub gap">选择包含 settings、assets 的 BBC 目录。有多个启动程序时，可另选确切的 EXE。实机联调会让 BBC 连接同一个 MuMu ADB 地址。</p></article>
+<article><div class="row"><h2 style="margin:0">单独查看配队</h2><small class="sub">只读，不改现有绑定。无需先选 CSV。</small></div>
+<div class="row gap"><input id="inspectpath" class="grow" aria-label="单独查看 BBC 配队路径" placeholder="选择 BBC 配队 JSON，或粘贴路径"><button id="inspectpick">选择 JSON</button><button id="inspectteam" class="main">查看配队</button></div><div id="inspectnote" class="notice ok" role="status"></div></article>
+<article><h2>按编队名绑定 BBC 文件</h2><label>默认前排模式 <select id="third"><option value="support">一人队 · 助战主力</option><option value="1">一人队 · 自有第 1 位</option><option value="2">一人队 · 自有第 2 位</option><option value="3">一人队 · 自有第 3 位</option><option value="auto">自动识别岸波白野(男性)占位</option><option value="sync">二人队 · 岸波白野(男性)占位</option><option value="fixed">三人队 · 保留原配队</option></select></label><p class="sub gap">一人队只让主力使用从者技能和宝具。自有主力时，任意助战均可，按 CSV 设置普通或冠位礼装，忽略助战 ID。若 CSV 未指定礼装，须在 BBC 中预先设好。主力以外的自有前排按 CSV 同步。每个编队可单独选择模式。</p><div id="teams">请先读取 CSV。</div><div id="overrides" hidden><hr><div class="row"><b>单段覆盖</b><select id="segment"></select><input id="specific" class="grow" placeholder="留空则沿用上方配队"><button id="chooseSeg">选择 JSON</button><button id="removeSeg">恢复默认</button></div></div>
+<p class="sub gap">请核对 BBC、排班和游戏的助战位置。支持第 1、2、3 位，其他五个位置各自按礼装列处理。二人队可用岸波白野(男性)占第 3 位。自动模式只识别这个完整名称，不会把岸波白野(女性)当作占位。运行时按 CSV 的从者 ID 同步第 3 位，保留技能和宝具。若岸波白野(男性)是实际打手，请选对应的一人队或固定三人队。</p><button id="teamcheck" class="main gap">核对配队</button></article>
+<article><h2>可选的 Chaldea 导出</h2><div id="maaPaths"></div><p class="sub">只用于生成独立编队草稿。模板要有六个槽位，好友位置须与 CSV 一致，其他非空位置必须与 CSV 一致。保留同 ID 的已有资料，不推测新从者技能、战斗形象或固定羁绊礼装。</p><button class="gap" id="export">按段导出草稿</button></article>
+</section>
+<section id="run" hidden>
+<article id="alertrow" class="row"><label><input type="checkbox" id="desktop_alerts">Windows 系统提醒</label><span class="sub">任务完成、暂停或需要处理时弹窗。连续换段时静默。</span><button class="push tiny" id="dialogtest">测试系统弹窗</button></article>
+<div class="grid">
+<article><h2>调度设置</h2>
+<div class="row"><label>起始段 <input type="number" id="start_segment" min="1"></label><label>苹果 <select id="apple"><option value="keep">沿用 BBC 设置</option><option value="gold">金苹果</option><option value="silver">银苹果</option><option value="blue">青苹果</option><option value="copper">铜苹果</option></select></label></div>
+<details class="gap"><summary>更多设置 · 列表、时限与换人</summary><div class="row gap"><label>列表查找上限 <input type="number" id="max_pages" min="1" max="300"> 页</label><label>单批上限 <input type="number" id="max_minutes" min="1" max="1440"> 分钟</label></div>
+<label class="gap"><input type="checkbox" id="direct_edit">确认页可直接换人（默认先点“变更配置”）</label></details>
+<hr><label><input type="checkbox" id="dreamfire">自动喂梦火（当前只提示并暂停）</label>
+<div class="row gap"><label>满仓 <select id="ember"><option value="pause">暂停</option><option value="store">优先存入保管室</option></select></label><label>保管室满 <select id="storage"><option value="pause">暂停</option><option value="sell">仅变还四星种火</option></select></label></div>
+<details class="gap"><summary>满仓处理细节与回程</summary><label class="gap">回程步数（0 为人工） <input id="return_steps" type="number" min="0" max="5"></label><div class="row gap" id="stars">允许变还</div><p class="sub gap">联调功能，仅支持 1280×720。先尝试存一张四或五星种火。仅当保管室余量两次读为零，且已单独授权，才尝试变还一张四星种火。默认手动回关卡。可在取样页录制从主界面到原地图的按钮。</p></details></article>
+<article><h2>开始前确认</h2><div class="notice">尚未完成 Windows 和 MuMu 实机验收。联调会修改游戏队伍、启动 BBC 并可能消耗苹果。请先关掉 Maa 的运行任务，确认 BBC 已停止、游戏位于关卡页。</div>
+<label><input type="checkbox" id="one" checked>仅运行当前一段，完成后停下</label>
+<label class="gap"><input type="checkbox" id="mlb">已在 BBC 核对助战满破筛选和苹果设置</label>
+<div class="row gap"><button id="start" class="main">开始运行</button><button id="stop" class="danger">停止调度</button></div>
+<p class="sub gap">停止后如 BBC 仍在运行，请立即在 BBC 手动停止，并确认已经完成的局数。</p>
+</article></div>
+<article><div class="row"><h2>进度与日志</h2><button class="push tiny" id="archive">归档进度</button></div><p id="status"></p>
+<div class="row gap" id="auditing" hidden><label>本段累计已完成 <input type="number" min="0" id="actual"> 局</label><button id="audit">核对并继续</button></div><div class="gap" id="resolving" hidden><button id="resolved">已人工处理并回到原关卡，继续</button></div>
+<pre id="logs"></pre></article></section>
+<footer id="meta"></footer></main>
+<script>
+const $=id=>document.getElementById(id);
+const names={entry:'进本取样点',empty:'普通礼装空槽（可选）',remove:'礼装选择页卸下按钮（可选）',mlb_team:'编队卡面满破标志（可选）',mash:'玛修的圣骑士形象（仅指定时）',full:'持有数上限提示',battle:'战斗中固定特征（可选）',result:'结算页固定特征（可选）'};
+const hints={entry:'在关卡页截图，点击关卡名称的稳定文字或图标。不要选剩余时间、掉落数量等动态内容。',empty:'在编队页点击未装礼装的空槽中心，需要有明显图案。',remove:'进入礼装网格后，点击清空当前礼装的按钮中心。',mlb:'点列表中一张已知满破礼装的满破图标中心。',mlb_team:'点编队页礼装右下角的星标，已有内置特征。',mash:'仅当排班明确指定玛修使用圣骑士形象时，在编队页点她的头像中心。',full:'只在实际满仓提示上点击专有文字。没有样本时，未知弹窗会超时暂停。',battle:'选仅在战斗期间常驻的固定图案，和结算标记成对使用。',result:'选每局出现一次的结算页固定文字。自动计数需要连续两帧识别成功。'};
+for(let i=1;i<=5;i++){names['route'+i]='满仓回程 · 第 '+i+' 步';hints['route'+i]='从游戏主界面开始，按到达原地图所需的顺序截图。点目标的固定文字，最后一步只到地图，不进本。'}
+let c=null,digest='',shotId='',currentSeg='',busy=false,systemDialogs=false,assistShot=false;
+const settings=['root','resource','adb','serial','connect','csv','latest','bbc_dir','bbc_exe','host','port','start_segment','apple','max_pages','max_minutes','direct_edit','dreamfire','ember','storage','chaldea','desktop_alerts','third','return_steps'];
+function message(t,error=false){$('message').className='notice '+(error?'bad':'ok');$('message').textContent=t}
+$('message').onclick=()=>message('');
+async function api(op,extra={}){
+ let res=await fetch('api',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Panel':'1'},body:JSON.stringify({c,digest,op,...extra})});
+ let r=await res.json();if(!res.ok)throw new Error(r.error||'面板连接异常。');if(r.msg)message(r.msg,!!r.warning);if(r.warning)await warn(r.msg);return r
+}
+async function warn(text){
+ if(systemDialogs&&$('desktop_alerts').checked){try{await api('warn',{text:String(text).slice(0,1580)})}catch(_){}}
+}
+async function ask(text){if(!systemDialogs)return window.confirm(text);return (await api('confirm',{text})).accepted===true}
+function safe(fn){return async e=>{try{await fn(e)}catch(err){message(err.message,true);await warn(err.message)}}}
+function click(id,fn){$(id).onclick=safe(fn)}
+function elem(tag,content){let x=document.createElement(tag);if(content!==undefined)x.textContent=content;return x}
+function fields(place,id,label,kind,init='',oninput=null){
+ let wrap=elem('div'),t=elem('label',label),input=elem('input'),b=elem('button','选择');
+ wrap.className='field';input.id=id;input.value=init;t.htmlFor=id;input.placeholder=kind==='folder'?'选择目录或粘贴完整路径':'选择文件或粘贴完整路径';
+ input.onchange=input.oninput=()=>{if(oninput)oninput(input.value.trim())};
+ b.onclick=safe(async()=>{let r=await api('pick',{kind});if(r.path){input.value=r.path;input.oninput();resetReview()}});
+ wrap.append(t,input,b);$(place).append(wrap)
+}
+fields('devicePaths','root','MaaFgo 根目录','folder');fields('devicePaths','resource','resource（可选）','folder');fields('devicePaths','adb','ADB 程序','exe');fields('bbcPaths','bbc_dir','BBC 目录','folder');fields('bbcPaths','bbc_exe','BBC EXE（可选）','exe');fields('maaPaths','chaldea','Chaldea 模板','json');
+for(let n=1;n<=4;n++){let l=elem('label'),x=elem('input');x.id='star'+n;x.disabled=n!==4;x.type='checkbox';l.append(x,n+' 星');$('stars').append(l)}
+for(let [k,name] of Object.entries(names))$('kind').add(new Option(name,k));
+function fill(value){
+ c=value;
+ for(let k of settings){let el=$(k);if(el.type==='checkbox')el.checked=c[k];else el.value=c[k]}
+ for(let n=1;n<=4;n++)$('star'+n).checked=n===4&&c.stars.includes(n);
+ $('csvPick').textContent=c.latest?'选择目录':'选择文件';
+ $('coords').textContent=c.entry?'进本点 '+c.entry.map(x=>x.toFixed(4)).join('，'):'还未设置进本点';
+}
+function collect(){
+ for(let k of settings){let el=$(k);c[k]=el.type==='checkbox'?el.checked:el.type==='number'?el.valueAsNumber:el.value.trim().replace(/^"|"$/g,'')}
+ c.stars=[1,2,3,4].filter(i=>$('star'+i).checked);
+}
+function resetReview(){
+ $('checklist').replaceChildren();$('mlb').checked=false;
+}
+function refreshQuick(){
+ for(let [i,node] of [...$('quickTeams').children].entries()){
+   node.querySelector('input').value=$('t'+i).value;
+   node.querySelector('select').value=$('mode'+i).value;
+   node.querySelector('select').options[0].text='默认 · '+$('third').selectedOptions[0].textContent;
+ }
+ $('scope').textContent=($('one').checked?'仅检查并运行当前一段':'检查并运行剩余各段')+' · '+($('ember').value==='pause'?'满仓暂停':'满仓自动整理')+(Object.keys(c.segments).length?' · 已设置单段覆盖，请核对':'');
+}
+function tab(id){
+ if(id==='schedule')refreshQuick();
+ document.querySelectorAll('main>section').forEach(x=>x.hidden=x.id!==id);document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('sel',b.dataset.to===id));message('');
+ if(id==='device'&&c)marks()
+}
+$('nav').onclick=e=>{let b=e.target.closest('button');if(b)tab(b.dataset.to)};
+$('latest').onchange=()=>$('csvPick').textContent=$('latest').checked?'选择目录':'选择文件';
+click('csvPick',async()=>{let r=await api('pick',{kind:$('latest').checked?'folder':'csv'});if(r.path){$('csv').value=r.path;await preview('preview')}});
+async function preview(op){
+ collect();resetReview();$('quick').hidden=true;digest='';$('loaded').hidden=true;$('welcome').hidden=false;
+ const r=await api(op);fill(r.c);digest=r.digest;
+ $('loaded').hidden=false;$('welcome').hidden=true;$('file').textContent=r.file;
+ $('reportPath').textContent='本机只读副本 · '+r.report;$('report').src='report?v='+Date.now();
+ $('third').onchange=resetReview;
+ $('teams').replaceChildren();$('mlb').checked=false;
+ r.teams.forEach((name,i)=>fields('teams','t'+i,name,'json',Object.hasOwn(c.teams,name)?c.teams[name]:'',v=>{resetReview();if(v)Object.defineProperty(c.teams,name,{value:v,writable:true,enumerable:true,configurable:true});else delete c.teams[name];$('mlb').checked=false}));
+ r.teams.forEach((name,i)=>{
+   const row=elem('label',name+' 的模式 '),sel=$('third').cloneNode(true);
+   sel.id='mode'+i;sel.add(new Option('沿用默认',''),0);
+   sel.value=Object.hasOwn(c.team_modes,name)?c.team_modes[name]:'';
+   sel.onchange=()=>{resetReview();if(sel.value)Object.defineProperty(c.team_modes,name,{value:sel.value,writable:true,enumerable:true,configurable:true});else delete c.team_modes[name];$('mlb').checked=false};
+   row.className='row gap';row.append(sel);$('t'+i).parentElement.after(row)
+ });
+ $('quick').hidden=op==='sample';$('quickTeams').replaceChildren();
+ $('quickTitle').textContent=r.segments.length+' 段 · '+r.count+' 局';
+ r.teams.forEach((name,i)=>{
+   let row=elem('div'),label=elem('label',name),path=elem('input'),pick=elem('button','选择配队'),mode=$('mode'+i).cloneNode(true);
+   mode.id='quickMode'+i;mode.setAttribute('aria-label',name+' 前排模式');
+   path.id='quickPath'+i;label.htmlFor=path.id;path.placeholder='BBC 配队 JSON';
+   path.oninput=()=>{let el=$('t'+i);el.value=path.value;el.oninput();resetReview()};
+   pick.onclick=safe(async()=>{let f=await api('pick',{kind:'json'});if(f.path){path.value=f.path;path.oninput()}});
+   mode.onchange=()=>{let sel=$('mode'+i);sel.value=mode.value;sel.onchange();resetReview()};
+   row.append(label,path,pick,mode);$('quickTeams').append(row)
+ });
+ refreshQuick();
+ $('overrides').hidden=false;$('segment').replaceChildren();
+ for(let [i,[key,n]] of r.segments.entries())$('segment').add(new Option('第 '+(i+1)+' 段 · '+key+' 局',key));
+ $('segment').onchange();message(op==='sample'?'正在查看示例。示例无法启动实机联调。':'排班已读取，原文件保持不变。');
+}
+$('segment').onchange=()=>{currentSeg=$('segment').value;$('specific').value=c.segments[currentSeg]||''};
+$('specific').oninput=()=>{resetReview();if($('specific').value.trim())c.segments[currentSeg]=$('specific').value.trim();else delete c.segments[currentSeg];$('mlb').checked=false};
+click('chooseSeg',async()=>{let v=(await api('pick',{kind:'json'})).path;if(v){$('specific').value=v;$('specific').oninput()}});
+click('removeSeg',()=>{$('specific').value='';$('specific').oninput()});
+async function inspectTeam(){collect();$('inspectnote').textContent='';let r=await api('inspect_team',{file:$('inspectpath').value.trim()});$('inspectnote').textContent=r.msg;message('')}
+$('inspectpath').oninput=()=>$('inspectnote').textContent='';
+click('inspectpick',async()=>{let r=await api('pick',{kind:'json'});if(r.path){$('inspectpath').value=r.path;await inspectTeam()}});
+click('inspectteam',inspectTeam);
+click('gotoTeam',()=>tab('team'));click('gotoRun',()=>tab('run'));
+document.addEventListener('input',e=>{if(!['mlb','actual'].includes(e.target.id))resetReview()});
+$('csv').oninput=()=>{digest='';$('quick').hidden=true;$('loaded').hidden=true;$('welcome').hidden=false};
+click('checkAll',async()=>{
+ collect();resetReview();let btn=$('checkAll');btn.disabled=true;btn.textContent='正在核对…';
+ try{
+  let r=await api('ready',{one:$('one').checked});$('checklist').replaceChildren();
+  for(let [title,ok,detail,to] of r.rows){
+   let row=elem('div'),tag=elem('b',(ok?'✓ ':'! ')+title);tag.className=ok?'good':'fix';row.className='checkrow';
+   row.append(tag,elem('span',detail));
+   if(!ok){let b=elem('button','去处理');b.onclick=()=>tab(to);row.append(b)}
+   $('checklist').append(row)
+  }
+  let errors=r.rows.filter(x=>!x[1]).length;
+  message(errors?'设置已保存，另有 '+errors+' 项需要处理。':'检查通过，设置已保存。还没有操作游戏。',!!errors)
+ }finally{btn.disabled=false;btn.textContent='检查并保存'}
+});
+click('dialogtest',async()=>{await api('dialog_test')});
+click('preview',()=>preview('preview'));click('sample',()=>preview('sample'));
+for(let k of ['localcheck','bench','bbc','save','teamcheck','export','rehearse'])click(k,async()=>{collect();if(k==='localcheck')message("正在检查原版识图代码、从者和礼装模板。");if(k==='bench')message('正在读取本地图库并截取五帧，请保持队伍确认页。');await api(k)});
+$('kind').onchange=()=>{$('hint').textContent=hints[$('kind').value];$('dot').hidden=true};$('kind').onchange();
+async function marks(){collect();let r=await api('marks');$('markinfo').textContent='已记录 · '+(r.marks.filter(k=>names[k]).map(k=>names[k]).join(' / ')||'暂无')}
+$('serial').onchange=safe(async()=>{$('screen').hidden=true;$('assistbox').hidden=true;shotId='';await marks()});
+function useDevice(address){
+ if(!address)return;
+ $('serial').value=address;$('serial').onchange();resetReview();message('已填入 '+address+'，请截图确认是要使用的模拟器。')
+}
+$('devices').onchange=()=>useDevice($('devices').value);
+click('detect',async()=>{
+ collect();let r=await api('devices');$('adb').value=r.exe;
+ let list=$('devices');list.hidden=true;list.replaceChildren(new Option('选择实例',''));
+ if(!r.devices.length){message('没有已连接的本地设备。请从 MuMu 多开器复制 ADB 地址，填入设备地址栏。',true);return}
+ if(r.devices.length===1&&(!c.serial||c.serial===r.devices[0]))return useDevice(r.devices[0]);
+ for(let v of r.devices)list.add(new Option(v,v));
+ list.hidden=false;message('请选择需要控制的模拟器。')
+});
+click('zoom',async()=>{collect();if(await ask('只操作左下角的缩放按钮，最多两次。请确认 MuMu 正在队员或礼装列表，BBC 和 Maa 均已停止。')){await api('zoom',{permit:'仅切换缩放'})}});
+click('shot',async()=>{
+ collect();message('正在读取 MuMu 原图…');let r=await api('shot');shotId=r.shot;
+ $('screen').src='data:image/png;base64,'+r.png;$('screen').hidden=false;$('dot').hidden=true;
+ assistShot=r.page.startsWith('助战选择页');
+ let box=$('assistbox');box.hidden=!r.point;
+ if(r.point){box.style.left=(100*r.point[0]/1280)+'%';box.style.top=(100*r.point[1]/720)+'%'}
+ message(r.page+' · 有效画面 '+r.box.w+' × '+r.box.h+'，左上角 ('+r.box.x+', '+r.box.y+')。'+(assistShot?'当前为只读识别。':'请选取样类型后点击图片。'))
+});
+click('screen',async e=>{if(assistShot){message('助战页仅用于核对识别，不会覆盖进本取样点。');return}collect();let a=$('screen').getBoundingClientRect();let xy=[(e.clientX-a.x)/a.width,(e.clientY-a.y)/a.height];let k=$('kind').value;let r=await api('mark',{shot:shotId,kind:k,xy});fill(r.c);let p=$('dot');p.style.left=(100*xy[0])+'%';p.style.top=(100*xy[1])+'%';p.hidden=false;await marks()});
+async function status(){
+ let r=await api('status');busy=r.busy;$('busy').textContent=r.busy?'联调运行中':'空闲 · 本机运行';
+ let l=$('logs'),lines=r.log.join('\n');if(l.textContent!==lines){l.textContent=lines;l.scrollTop=l.scrollHeight}
+ let p=r.progress;$('status').textContent=p.phase?'第 '+(p.index+1)+' 段 · '+p.key+' 局 · 本段累计完成 '+p.completed+' 局\n'+(p.note||''):'尚无实机进度。';
+ $('auditing').hidden=busy||p.phase!=='audit';$('resolving').hidden=busy||!['full','dream','return','editing','interrupted'].includes(p.phase);
+ for(let k of ['start','archive','exit','audit','resolved','preview','sample','save'])$(k).disabled=busy;
+ $('stop').disabled=!busy
+}
+for(let k of ['start','audit','resolved'])click(k,async()=>{
+ collect();if(!digest)throw new Error('请先读取本次 CSV。');
+ if(k==='audit'&&!Number.isInteger($('actual').valueAsNumber))throw new Error('请填写本段累计已完成局数。');
+ let text='即将操作游戏并启动 BBC。请确认游戏在原关卡、没有其他自动化任务，配队及苹果设置正确。'+($('one').checked?'本次只联调一段。':'本次允许连续执行所有剩余段。')+' 起始段为 '+c.start_segment+'，已有同表进度时优先续跑。';
+ if(!await ask(text))return;
+ const sale=c.ember==='store'&&c.storage==='sell';
+ if(sale&&!await ask('变还不可撤销。本次联调允许在保管室容量为零时，自动变还一张未锁定的四星种火吗？没有完成实机验收，建议首次选择暂停。'))return;
+ await api('live',{allow_sale:sale,command:k,one:$('one').checked,mlb_checked:$('mlb').checked,value:$('actual').valueAsNumber,ack:digest});await status()
+});
+click('stop',async()=>{await api('stop');await status()});
+click('archive',async()=>{if(await ask('将旧进度另存，下一次按起始段重新开始。确认不会重复刷吗？')){await api('archive');await status()}});
+click('exit',async()=>{if(busy)return;let r=await api('exit');if(r.pending)return;document.body.replaceChildren(elem('main','面板已退出。现在可关闭此标签页。'));clearInterval(timer)});
+let timer;
+safe(async()=>{let r=await api('init');systemDialogs=r.system;fill(r.c);$('meta').textContent='个人设置、校准和日志保存在 '+r.data;$('version').textContent='v'+r.version+' · 国服联调版 · '+(r.desktop?'独立窗口':'兼容网页版');await status();if(c.csv&&!busy){try{await preview('restore')}catch(e){message('上次的排班无法读取，请重新选择。'+e.message,true)}}timer=setInterval(()=>status().catch(()=>{$('busy').textContent='连接已断开'}),1800)})();
+</script></html>
