@@ -2,12 +2,13 @@
 
 | 目录 | 维护范围 |
 | --- | --- |
+| bbc_shared | 两个入口共用的纯 Python 基础模块（路径/原子写入、本机 ADB、CSV 解析、BBC 策略校验与单页同步）及满仓双模板 |
 | BBC-Watch | 命令行、Win32、轮换、值守、实测记录和独立测试 |
 | BBC-Watch-Lite | 桌面面板、TCP 客户端、调度、取样和独立测试 |
-| distribution | 双入口离线检查与工具包导出 |
+| distribution | 共享模块与双入口离线检查及工具包导出 |
 | agent、assets、bbcdll 等 | 完整源码中的 MaaFgo 实现、图库和 BBC 适配。沿用上游路径，工具包不复制这些目录 |
 
-两个入口共用规划器导出格式和 MaaFgo 数据。它们对示例、助战、进度、卖卡的处理不同。改动时分别测试，不共享可写进度。完整源码保留原始 Git 历史和根目录的 README.MaaFgo.md，方便继续对照上游。
+两个入口通过 `bbc_shared` 共用纯 Python 解析、策略校验、路径查找和满仓双模板，并继续沿用规划器导出格式与 MaaFgo 数据。它们各自保留独立的入口运行方式与可写进度/设置（`BBC-Watch/plans/` 与 `%LOCALAPPDATA%\FGOShiftData`），不共享可写进度。完整源码保留原始 Git 历史和根目录的 README.MaaFgo.md，方便继续对照上游。
 
 ## 离线检查
 

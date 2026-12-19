@@ -5,6 +5,11 @@ from pathlib import Path
 import re
 import subprocess
 from config_store import valid_xy
+import _shared
+
+_shared.ensure()
+from bbc_shared.adb_util import list_authorized_local_devices, validate_local_endpoint
+from bbc_shared.paths import find_adb_exe
 
 def vision():
     try:
@@ -118,11 +123,7 @@ def encode_png(im):
     if not ok: raise ValueError("截图编码失败。")
     return b.tobytes()
 
-def endpoint(serial):
-    # BBC 的 connect_adb 接收 ip:port，因此只允许一个明确的本地终端。
-    if not re.fullmatch(r"(127\.0\.0\.1|localhost):[0-9]{1,5}",serial) or not 1<=int(serial.rsplit(":",1)[1])<=65535:
-        raise ValueError("请填写 MuMu 本机 ADB 地址，例如 127.0.0.1 加英文冒号和实例端口。")
-    return serial
+endpoint = validate_local_endpoint
 
 class ADB:
     def __init__(self,c,guard=lambda:None):
@@ -174,19 +175,6 @@ def connected_devices(c):
     """只列举当前 ADB 服务返回的本地已授权 TCP 设备，不扫描端口。"""
     root=Path(c['root'])
     bbc=Path(c['bbc_dir']) if c['bbc_dir'] else root/'BBchannel'
-    paths=[Path(c['adb']),root/'adb.exe',root/'platform-tools/adb.exe',bbc/'adb.exe']
-    paths.extend(bbc/'dist'/variant/'airtest/core/android/static/adb/windows/adb.exe'
-                 for variant in ('BBchannel64','BBchannel'))
-    exe=next((p for p in paths if p.name.lower() in ('adb.exe','adb','adb_server.exe','mumuadb.exe') and p.is_file()),None)
+    exe=find_adb_exe([Path(c['adb'])] if c.get('adb') else (), root=root, bbc_dir=bbc)
     if not exe:raise ValueError('请先选择 BBC 目录，或在上方选择 adb.exe。')
-    result=subprocess.run([str(exe),'devices'],capture_output=True,timeout=10,
-                          creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-    if result.returncode:raise ValueError('无法列出设备，请确认 ADB 可用。')
-    devices=[]
-    for row in result.stdout.decode('utf8','replace').splitlines():
-        items=row.split()
-        if len(items)<2 or items[1]!='device':continue
-        try:address=endpoint(items[0])
-        except ValueError:continue
-        if address not in devices:devices.append(address)
-    return dict(exe=str(exe),devices=devices)
+    return dict(exe=str(exe),devices=list_authorized_local_devices(exe))

@@ -4,6 +4,11 @@ from dataclasses import dataclass
 import json, re, socket, struct, subprocess, time
 from pathlib import Path
 from adb_viewport import endpoint
+import _shared
+
+_shared.ensure()
+from bbc_shared.bbc_profile import is_bbc_complete_message, validate_bbc_team_dict
+from bbc_shared.paths import find_bbc_exe
 
 class BBCError(RuntimeError): pass
 
@@ -29,29 +34,14 @@ def request(host,port,cmd,args=None,timeout=6):
     return response
 
 def bbc_path(c):
-    if c["bbc_exe"]:
-        path=Path(c["bbc_exe"])
-        if path.is_file() and path.suffix.lower()==".exe": return path.resolve()
-        raise ValueError("所选 BBC 启动程序无效。")
-    if not c["bbc_dir"]: raise ValueError("请先选择 BBC 目录，或手动打开 BBC。")
-    root=Path(c["bbc_dir"])
-    for parent in (root,root/"dist/BBchannel64",root/"dist/BBchannel"):
-        for name in ("BBchannel64.exe","BBchannel.exe"):
-            if (parent/name).is_file(): return (parent/name).resolve()
-    raise ValueError("没有在 BBC 目录内找到启动程序，请直接选择 BBC 的 exe。")
+    return find_bbc_exe(bbc_dir=c["bbc_dir"], bbc_exe=c["bbc_exe"])
 
 def check_team(file):
     p=Path(file)
     if p.suffix.lower()!=".json" or not p.is_file(): raise ValueError(f"找不到 BBC 配队 JSON「{file}」。")
     try: obj=json.loads(p.read_text(encoding="utf-8"))
     except (UnicodeError,ValueError) as e: raise ValueError(f"{p.name} 应为无 BOM 的 UTF-8 JSON。") from e
-    if not isinstance(obj,dict) or not obj: raise ValueError(f"{p.name} 不是有效的配队对象。")
-    if isinstance(obj.get("team"),dict) and "onFieldSvts" in obj["team"]:
-        raise ValueError(f"{p.name} 是 Chaldea 格式，请使用 BBC 配队。")
-    if not all(str(obj.get(f"servant_{k}_name") or "").strip() for k in range(3)):
-        raise ValueError(f"{p.name} 的 BBC 前三位不能为空。")
-    if type(obj.get("assistIdx")) is not int or obj["assistIdx"] not in (0,1,2):
-        raise ValueError(f"{p.name} 的助战位置不明确，请确认 BBC 在前排第 1～3 位指定了助战。")
+    validate_bbc_team_dict(obj, p.name)
     return p.resolve()
 
 @dataclass
@@ -72,9 +62,8 @@ def parse_report(messages,expected,observed=0,screen_full=False):
     for p in messages:
         title=str(p.get("title",""))
         text=str(p.get("message","")).strip()
-        normalized=re.sub(r"\s+","",text).replace("！","!")
         if (title.strip().rstrip("！!")=="脚本停止" and
-            re.fullmatch(r"页面[0-9]+任务结束!已完成设定次数(?:脚本|刷本)任务!",normalized) and
+            is_bbc_complete_message(text, allow_script=True) and
             p.get("type") in ("showwarning","showinfo")):
             # 该消息只在已见本次 FGObattle 运行且随后稳定停止时使用。
             counts.add(expected)

@@ -5,6 +5,15 @@ import json
 import time
 from PIL import Image, ImageChops, ImageStat
 import observer as o
+import _shared
+
+_shared.ensure()
+from bbc_shared.overflow import (
+    OVERFLOW_BOXES,
+    OVERFLOW_ENTER_TAP,
+    is_overflow_pil,
+    overflow_template_pil,
+)
 
 ROOT = Path(__file__).with_name('burn_ui')
 
@@ -24,6 +33,8 @@ def normalize(im):
 
 @lru_cache(None)
 def template(key):
+    if key in OVERFLOW_BOXES:
+        return overflow_template_pil(key)
     with Image.open(ROOT / (key + '.png')) as src:
         return src.convert('RGB')
 
@@ -100,7 +111,7 @@ class Session:
     def run(self, record):
         wait('full', 'enter')
         record('burn_start', None)
-        self.tap(345, 474, 'full', 'enter')
+        self.tap(*OVERFLOW_ENTER_TAP, 'full', 'enter')
         im = wait(*LIST, 'grey', 'disabled', seconds=30)
         if match(im, 'active'):
             self.tap(981, 128, *LIST, 'active', 'grey')
@@ -128,10 +139,7 @@ CONFIRM = ('confirm', 'prompt', 'sell', 'question', 'dimtab')
 
 
 def overflow(im):
-    if im is None or abs(im.width/im.height-16/9) > .01:
-        return False
-    im = normalize(im)
-    return match(im, 'full') and match(im, 'enter')
+    return is_overflow_pil(im)
 
 
 def blocked(im):

@@ -1,6 +1,10 @@
 import sys,os,json
 from pathlib import Path
 base=Path(__file__).resolve().parent
+import _shared
+
+_shared.ensure()
+from bbc_shared.paths import find_adb_exe
 from maa_paths import ROOT as p, RESOURCES
 from items import tea_mode
 import dream_fire
@@ -96,7 +100,8 @@ def main():
             return
         print([(e['kind'],e['svt_id']) for e in a._detect_slots()])
         return
-    adb_path=base/'runtime/BBchannel/dist/BBchannel64/airtest/core/android/static/adb/windows/adb.exe'
+    default_adb=base/'runtime/BBchannel/dist/BBchannel64/airtest/core/android/static/adb/windows/adb.exe'
+    adb_path=find_adb_exe([default_adb],bbc_dir=base/'runtime/BBchannel') or default_adb
     serial=sys.argv[3]
     matched=next((d for d in Toolkit.find_adb_devices() if d.address==serial),None)
     if matched is None:

@@ -2,31 +2,24 @@
 from __future__ import annotations
 from dataclasses import dataclass, asdict
 from pathlib import Path
-import csv, hashlib, io, re, unicodedata
+import csv, hashlib, io
+import _shared
+
+_shared.ensure()
+from bbc_shared.planner import (
+    EMPTY_VALUES as EMPTY,
+    NO_FLAGS as NO,
+    SUPPORT_NAMES,
+    YES_FLAGS as YES,
+    decode_csv_bytes as decode,
+    is_manual_normal_equip,
+    normalize_name as normalized,
+    parse_equip_spec as equip_info,
+    parse_flag as flag,
+    parse_positive_int as positive,
+)
 
 FIELDS="起始局,结束局,位置,从者,普通礼装,冠位礼装,有效羁绊,茶壶,本段达标,本段升至 Lv.15,编队,本段到达等级,战斗形象,礼装形象条件,从者ID,职阶".split(",")
-YES={"开","开启","使用","是","有","启用","1","true","on","√","✓","已达标","达标","已开启","使用茶壶"}
-NO={"关","关闭","不使用","否","无","禁用","0","false","off","×","✗","未达标","未开启","不使用茶壶"}
-EMPTY={"","-","—","无","空","无礼装","未装备","/","不限","无要求"}
-
-def flag(v):
-    s=v.strip().lower()
-    return True if s in YES else False if s in NO else None
-
-def equip_info(raw):
-    """保留原名，只有明确以分隔点结尾的满破标志才拆分。"""
-    raw=raw.strip()
-    if raw in EMPTY: return "",False
-    m=re.fullmatch(r"(.+?)\s*[·•]\s*满破",raw)
-    return (m.group(1).strip(),True) if m else (raw,False)
-
-def normalized(name):
-    return unicodedata.normalize("NFKC",name).strip()
-
-def positive(v,label):
-    if not re.fullmatch(r"[0-9]{1,15}",v) or int(v)<=0:
-        raise ValueError(f"{label} 应是正整数，实际为「{v}」。")
-    return int(v)
 
 @dataclass(frozen=True)
 class Member:
@@ -46,7 +39,7 @@ class Member:
 
     @property
     def manual_normal(self):
-        return self.normal.strip()=="其它五星"
+        return is_manual_normal_equip(self.normal)
 
 @dataclass(frozen=True)
 class Segment:
@@ -89,13 +82,6 @@ class Schedule:
     encoding:str
     path:Path
 
-def decode(raw):
-    encodings=("utf-16",) if raw.startswith((b"\xff\xfe",b"\xfe\xff")) else ("utf-8-sig","gb18030")
-    for enc in encodings:
-        try: return raw.decode(enc),enc
-        except UnicodeError: pass
-    raise ValueError("无法读取编码。请另存为 CSV UTF-8。")
-
 def make_segment(key,rows):
     first,last=key
     out={}
@@ -115,7 +101,7 @@ def make_segment(key,rows):
         if slot>6 or slot in occupied:
             raise ValueError(f"{label} 位置 {slot} 重复或越界。")
         occupied.add(slot)
-        borrowed=d["从者"] in {"助战","好友助战","普通助战","冠位助战","SUPPORT","Support"}
+        borrowed=d["从者"] in SUPPORT_NAMES
         if borrowed or (slot==1 and not d["从者ID"] and not d["从者"]):
             if support is not None or slot>3:
                 raise ValueError(f"{label} 仅支持前排唯一助战。")

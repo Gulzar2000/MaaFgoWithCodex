@@ -1,7 +1,17 @@
 """Generate local Chaldea documents and run a single explicit batch."""
 from pathlib import Path
 import items
-import argparse, csv, json, itertools, subprocess, sys, hashlib
+import argparse, csv, io, json, itertools, subprocess, sys, hashlib
+import _shared
+
+_shared.ensure()
+from bbc_shared.planner import (
+    decode_csv_bytes,
+    is_manual_normal_equip,
+    is_support_name,
+    normalize_name,
+    parse_equip_spec,
+)
 
 BASE=Path(__file__).resolve().parent
 MAA=BASE/'runtime'
@@ -13,19 +23,20 @@ def plan(source):
     catalog=json.loads(CAT.read_text(encoding='utf8'))
     ces={}
     for ce in catalog['ces']:
-        ces.setdefault(ce['name'],set()).add(ce['id'])
+        ces.setdefault(normalize_name(ce['name']),set()).add(ce['id'])
     bond_ces={}
     for ce in json.loads(EQUIPS.read_text(encoding='utf-8-sig'))['equips']:
-        bond_ces.setdefault(ce['name'],set()).add(int(ce['id']))
+        bond_ces.setdefault(normalize_name(ce['name']),set()).add(int(ce['id']))
     def target(value):
-        if not value or value=='其它五星': return None
-        name=value.removesuffix(' · 满破')
-        ids=ces.get(name,bond_ces.get(name,set()))
+        if not value or is_manual_normal_equip(value): return None
+        name,mlb=parse_equip_spec(value)
+        if not name: return None
+        ids=ces.get(normalize_name(name),bond_ces.get(normalize_name(name),set()))
         if len(ids)!=1: raise ValueError('冠位礼装无法唯一匹配 '+value)
-        return dict(id=next(iter(ids)),mlb=value.endswith(' · 满破'))
+        return dict(id=next(iter(ids)),mlb=mlb)
     people={str(s['id']):s['name'] for s in catalog['servants']}
-    with source.open(encoding='utf-8-sig',newline='') as f:
-        rows=list(csv.DictReader(f))
+    content,_=decode_csv_bytes(source.read_bytes())
+    rows=list(csv.DictReader(io.StringIO(content,newline='')))
     end=0
     result=[]
     for (start,last),group in itertools.groupby(rows,lambda a:(int(a['起始局']),int(a['结束局']))):
@@ -36,7 +47,7 @@ def plan(source):
         if len({items.tea_mode(a['茶壶']) for a in group})!=1: raise ValueError('同批茶壶设置冲突')
         slots=[]; manual=[]; empty=[]
         for a in group:
-            support=a['从者']=='助战'
+            support=is_support_name(a['从者'])
             if not support and people.get(a['从者ID'])!=a['从者']:
                 raise ValueError(a['从者']+' ID 不匹配')
             grand=bool(a['冠位礼装'] or a.get('牵绊礼装'))
@@ -44,17 +55,19 @@ def plan(source):
             if support: item['supportType']='friend'
             if grand and not support:
                 item['grandTargets']=[target(a.get(k)) for k in ('普通礼装','牵绊礼装','冠位礼装')]
-            name=a['普通礼装'].removesuffix(' · 满破')
-            if name and name!='其它五星':
-                ids=ces.get(name,set())
+            raw_normal=a['普通礼装']
+            name,mlb=parse_equip_spec(raw_normal)
+            manual_normal=is_manual_normal_equip(raw_normal)
+            if name and not manual_normal:
+                ids=ces.get(normalize_name(name),set())
                 if len(ids)!=1: raise ValueError('礼装无法唯一匹配 '+name)
-                item['equip1']={'id':next(iter(ids)),'limitBreak':a['普通礼装'].endswith(' · 满破')}
+                item['equip1']={'id':next(iter(ids)),'limitBreak':mlb}
             if not grand and not support and not name:
                 empty.append(len(slots))
-            if grand or support or name=='其它五星' or a.get('战斗形象'):
+            if grand or support or manual_normal or a.get('战斗形象'):
                 manual.append([a[k] for k in ('位置','从者','普通礼装','冠位礼装','战斗形象')])
             slots.append(item)
-        if sum(a['从者']=='助战' for a in group)!=1: raise ValueError('助战槽异常')
+        if sum(is_support_name(a['从者']) for a in group)!=1: raise ValueError('助战槽异常')
         result.append(dict(start=start,end=end,count=end-start+1,empty=empty,manual=manual,ids=[a['从者ID'] for a in group],levels=items.milestones(group),tea=group[0]['茶壶'],
             names=[a['从者'] for a in group],team=dict(onFieldSvts=slots[:3],backupSvts=slots[3:])))
     if not result: raise ValueError('空计划')

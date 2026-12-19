@@ -1,20 +1,14 @@
 """双模板判定满仓。只允许独立进程执行逐张整理。"""
 from pathlib import Path
-import ast,json,subprocess,time,tempfile,sys
-from functools import lru_cache
+import ast,json,subprocess,time,tempfile
 from config_store import asset,resource_root,DATA
+import _shared
 
-@lru_cache(maxsize=1)
-def samples():
-    from adb_viewport import load_png
-    return [(x,y,load_png(asset('overflow/'+n+'.png'))) for n,x,y in [('full',441,147),('enter',271,449)]]
+_shared.ensure()
+from bbc_shared.overflow import OVERFLOW_ENTER_TAP, is_overflow_bgr, overflow_samples_bgr
 
-def overflow(im):
-    if im.shape[:2]!=(720,1280): return False
-    for x,y,t in samples():
-        h,w=t.shape[:2]
-        if abs(im[y:y+h,x:x+w].astype('int16')-t).mean(axis=(0,1)).max()>7: return False
-    return True
+samples = overflow_samples_bgr
+overflow = is_overflow_bgr
 
 def files(c):
     root=Path(c['root']).resolve()
@@ -68,7 +62,7 @@ def process(c,d,guard,log):
                     if time.monotonic()>until: raise TimeoutError('整理超时，请核实卡牌状态。')
                     if (folder/'ready').exists() and not (folder/'go').exists():
                         if not overflow(d.shot()): raise ValueError('满仓画面变化。')
-                        d.tap(345,474)
+                        d.tap(*OVERFLOW_ENTER_TAP)
                         time.sleep(1.6)
                         (folder/'go').touch()
                     time.sleep(.4)

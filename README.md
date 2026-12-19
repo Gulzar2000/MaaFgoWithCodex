@@ -15,7 +15,7 @@
 ## 获取与安装
 
 - 完整源码保留 MaaFgo 的目录结构。命令行版按快速开始准备本地运行环境，Lite 也能使用其内嵌 Python。
-- 轮换工具包只含两个入口和配套说明。解压到独立工作目录，将可信 MaaFgo 的 `agent` 和 `resource`（或 `assets/resource`）放在两个入口旁。命令行版仍需运行安装脚本，Lite 也可以直接放在含 `python` 的 MaaFgo 安装目录里。
+- 轮换工具包包含 `bbc_shared` 共享模块、两个入口和配套说明。解压到独立工作目录，将可信 MaaFgo 的 `agent` 和 `resource`（或 `assets/resource`）放在两个入口旁。命令行版仍需运行安装脚本，Lite 也可以直接放在含 `python` 的 MaaFgo 安装目录里。
 - 取样应包含独有的关卡文字。活动关消失、列表重排或身份不明时停止并人工选择。
 
 ## 项目与来源

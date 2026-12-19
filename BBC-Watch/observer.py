@@ -5,6 +5,10 @@ import io, os, socket, re
 from pathlib import Path
 from PIL import Image, ImageGrab, ImageChops, ImageStat
 import numpy as np
+import _shared
+
+_shared.ensure()
+from bbc_shared.bbc_profile import is_bbc_complete_message
 
 ROOT = Path(__file__).resolve().parent/'runtime/BBchannel'
 ORIGINAL = Path(os.environ.get('BBC_HOME',r'E:\game\BBchannel'))/'dist/BBchannel64/BBchannel.exe'
@@ -57,7 +61,7 @@ def dialog_text(h):
     return ' '.join(parts).strip()
 
 def classify(body):
-    if re.fullmatch(r'页面\d+任务结束[！!]\s*已完成设定次数刷本任务[！!]',body):
+    if is_bbc_complete_message(body, allow_script=False):
         return 'complete'
     if '未连接游戏设备' in body: return 'disconnected'
     return 'halt'

@@ -1,10 +1,12 @@
 """只计算 10～14 的解锁候选。达标不是解锁的必要条件。"""
-import re
 from csv_schedule import flag, EMPTY
+import _shared
+
+_shared.ensure()
+from bbc_shared.planner import parse_bond_level
 
 def parse_level(value):
-    m=re.fullmatch(r"(?:lv\.?\s*)?([0-9]{1,2})(?:级)?",value.lower().strip())
-    return int(m.group(1)) if m and 0<=int(m.group(1))<=15 else None
+    return parse_bond_level(value, strict_prefix=False)
 
 def candidates(seg):
     needs,unknown=[],[]

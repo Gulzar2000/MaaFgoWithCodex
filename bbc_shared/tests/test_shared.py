@@ -1,0 +1,268 @@
+"""Unit tests for bbc_shared pure-Python modules, overflow detectors, and zipapp bundling."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from bbc_shared import adb_util, bbc_profile, overflow, paths, planner
+
+
+class PathsTests(unittest.TestCase):
+    def test_atomic_json_roundtrip(self):
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "nested" / "data.json"
+            payload = {"name": "测试", "values": [1, 2, 3]}
+            paths.write_json(target, payload)
+            self.assertEqual(paths.read_json(target), payload)
+            target.write_bytes(b"\xef\xbb\xbf" + target.read_bytes())
+            self.assertEqual(paths.read_json(target), payload)
+
+    def test_find_maafgo_and_resource_root(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "assets" / "resource").mkdir(parents=True)
+            (root / "resource").mkdir()
+            child = root / "entry"
+            child.mkdir()
+            extra = root / "extra_res"
+            extra.mkdir()
+
+            self.assertEqual(paths.find_maafgo_root(child), root)
+            isolated = Path(td) / "a" / "b"
+            isolated.mkdir(parents=True)
+            self.assertEqual(paths.find_maafgo_root(isolated), isolated)
+            self.assertEqual(paths.find_resource_root(root, prefer_assets=True), root / "assets" / "resource")
+            self.assertEqual(paths.find_resource_root(root, prefer_assets=False), root / "resource")
+            self.assertEqual(paths.find_resource_root(root, explicit=extra), extra.resolve())
+            empty_root = root / "empty"
+            empty_root.mkdir()
+            self.assertEqual(paths.find_resource_root(empty_root, extra_candidates=(extra,)), extra)
+
+    def test_find_adb_bbc_and_servant_table(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            bbc_dir = root / "BBchannel"
+            exe_dir = bbc_dir / "dist" / "BBchannel64"
+            adb_file = exe_dir / "airtest/core/android/static/adb/windows/adb.exe"
+            adb_file.parent.mkdir(parents=True)
+            adb_file.write_bytes(b"")
+            bbc_exe = exe_dir / "BBchannel.exe"
+            bbc_exe.write_bytes(b"")
+            table = bbc_dir / "servant_info_CH.json"
+            table.write_text("{}", encoding="utf-8")
+
+            self.assertEqual(paths.find_adb_exe(bbc_dir=bbc_dir), adb_file)
+            bad = root / "not_adb.txt"
+            bad.write_bytes(b"")
+            self.assertIsNone(paths.find_adb_exe([bad]))
+            self.assertEqual(paths.find_bbc_exe(bbc_dir=bbc_dir), bbc_exe.resolve())
+            self.assertEqual(paths.find_bbc_exe(bbc_exe=bbc_exe), bbc_exe.resolve())
+            with self.assertRaises(ValueError):
+                paths.find_bbc_exe()
+            self.assertEqual(paths.find_servant_info_table([exe_dir]), table)
+            with self.assertRaises(ValueError):
+                paths.find_servant_info_table([root / "missing"])
+
+    def test_load_asset_bytes(self):
+        for key in ("overflow/full.png", "overflow/enter.png"):
+            data = paths.load_asset_bytes(key)
+            self.assertTrue(data.startswith(b"\x89PNG\r\n\x1a\n"))
+
+
+class AdbUtilTests(unittest.TestCase):
+    def test_validate_local_endpoint(self):
+        self.assertEqual(adb_util.validate_local_endpoint("127.0.0.1:16384"), "127.0.0.1:16384")
+        self.assertEqual(adb_util.validate_local_endpoint("localhost:5555"), "localhost:5555")
+        for bad in ("192.168.1.2:5555", "127.0.0.1:0", "127.0.0.1:70000", "emulator-5554", "127.0.0.1"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                adb_util.validate_local_endpoint(bad)
+
+    def test_list_authorized_local_devices(self):
+        stdout = (
+            "List of devices attached\n"
+            "127.0.0.1:16384\tdevice\n"
+            "127.0.0.1:16384\tdevice\n"
+            "127.0.0.1:16385\tunauthorized\n"
+            "emulator-5554\tdevice\n"
+            "localhost:5555\tdevice\n"
+        ).encode("utf-8")
+        with patch.object(adb_util.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout=stdout)):
+            self.assertEqual(
+                adb_util.list_authorized_local_devices(Path("adb.exe")),
+                ["127.0.0.1:16384", "localhost:5555"],
+            )
+        with patch.object(adb_util.subprocess, "run", return_value=SimpleNamespace(returncode=1, stdout=b"")):
+            with self.assertRaises(ValueError):
+                adb_util.list_authorized_local_devices(Path("adb.exe"))
+
+
+class PlannerTests(unittest.TestCase):
+    def test_flags_and_tea_mode(self):
+        self.assertTrue(planner.parse_flag("开"))
+        self.assertFalse(planner.parse_flag("关"))
+        self.assertIsNone(planner.parse_flag("待定"))
+        self.assertTrue(planner.parse_tea_mode("使用"))
+        self.assertTrue(planner.parse_tea_mode("开"))
+        self.assertFalse(planner.parse_tea_mode(""))
+        self.assertFalse(planner.parse_tea_mode("关"))
+        with self.assertRaises(ValueError):
+            planner.parse_tea_mode("未知")
+
+    def test_equip_support_and_normalize(self):
+        self.assertEqual(planner.parse_equip_spec("迦勒底午餐时光 · 满破"), ("迦勒底午餐时光", True))
+        self.assertEqual(planner.parse_equip_spec("迦勒底午餐时光•满破"), ("迦勒底午餐时光", True))
+        self.assertEqual(planner.parse_equip_spec("无"), ("", False))
+        self.assertTrue(planner.is_manual_normal_equip("其它五星"))
+        self.assertTrue(planner.is_manual_normal_equip("其他五星 · 满破"))
+        self.assertFalse(planner.is_manual_normal_equip("迦勒底午餐时光"))
+        self.assertTrue(planner.is_support_name("助战"))
+        self.assertTrue(planner.is_support_name("SUPPORT"))
+        self.assertFalse(planner.is_support_name("红阎魔"))
+        self.assertEqual(planner.normalize_name(" ＡＢＣ "), "ABC")
+
+    def test_positive_int_and_bond_level(self):
+        self.assertEqual(planner.parse_positive_int("123", "ID"), 123)
+        with self.assertRaises(ValueError):
+            planner.parse_positive_int("0", "ID")
+        self.assertEqual(planner.parse_bond_level("Lv. 12", strict_prefix=True), 12)
+        self.assertIsNone(planner.parse_bond_level("12级", strict_prefix=True))
+        self.assertEqual(planner.parse_bond_level("12级", strict_prefix=False), 12)
+        self.assertEqual(planner.parse_bond_level("lv10", strict_prefix=False), 10)
+        self.assertIsNone(planner.parse_bond_level("16", strict_prefix=False))
+
+    def test_decode_csv_bytes(self):
+        sample = "起始局,从者\n1,红阎魔\n"
+        self.assertEqual(planner.decode_csv_bytes(sample.encode("utf-8-sig")), (sample, "utf-8-sig"))
+        self.assertEqual(planner.decode_csv_bytes(sample.encode("utf-16")), (sample, "utf-16"))
+        self.assertEqual(planner.decode_csv_bytes(sample.encode("gb18030")), (sample, "gb18030"))
+
+
+class BbcProfileTests(unittest.TestCase):
+    def test_team_dict_and_single_page(self):
+        valid = {"servant_0_name": "甲", "servant_1_name": "乙", "servant_2_name": "丙", "assistIdx": 1}
+        bbc_profile.validate_bbc_team_dict(valid, "ok.json")
+        with self.assertRaises(ValueError):
+            bbc_profile.validate_bbc_team_dict({"team": {"onFieldSvts": []}}, "chaldea.json")
+        with self.assertRaises(ValueError):
+            bbc_profile.validate_bbc_team_dict({**valid, "assistIdx": 3}, "bad.json")
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "settings.json"
+            paths.write_json(p, {"page0": valid})
+            self.assertEqual(bbc_profile.read_single_page(p), valid)
+            paths.write_json(p, {"page0": valid, "page1": valid})
+            with self.assertRaises(ValueError):
+                bbc_profile.read_single_page(p)
+
+    def test_sn_index_and_passive_third(self):
+        by_sn = bbc_profile.index_servants_by_sn(
+            {"主力": {"SN": "1001"}, "甲": {"SN": 2002}, "无效": {"SN": "abc"}, "跳过": "x"}
+        )
+        self.assertEqual(by_sn, {"1001": ["主力"], "2002": ["甲"]})
+        page = {
+            "server": "CH",
+            "assistIdx": 1,
+            "servant_0_name": "主力",
+            "servant_1_name": "助战",
+            "servant_2_name": "原占位",
+            "round1_turns": 1,
+            "round1_turn0_skill": [1, [6, 1], [11, 2]],
+            "round1_turn0_np": [1],
+        }
+        self.assertEqual(bbc_profile.resolve_passive_third(page, by_sn, ["1001", "", "2002"]), "甲")
+        with self.assertRaises(ValueError):
+            bbc_profile.resolve_passive_third(page, by_sn, ["9999", "", "2002"])
+        with self.assertRaises(ValueError):
+            bbc_profile.validate_passive_third({**page, "round1_turn0_np": [3]})
+
+    def test_solo_and_equipment_page(self):
+        page = {
+            "server": "CH",
+            "assistIdx": 0,
+            "servant_0_name": "助战",
+            "servant_1_name": "主力",
+            "servant_2_name": "占位",
+            "round1_turns": 1,
+            "round1_turn0_skill": [4, [11, 2]],
+            "round1_turn0_np": [2],
+        }
+        self.assertEqual(bbc_profile.carry_slot(page, "support"), 1)
+        self.assertEqual(bbc_profile.carry_slot(page, "2"), 2)
+        rewritten = bbc_profile.solo_page(page, {"2": ["主力"], "3": ["挂件"]}, ["", "2", "3"], "2")
+        self.assertEqual(rewritten["servant_2_name"], "挂件")
+        eq = bbc_profile.equipment_page(page, "迦勒底午餐时光", "迦勒底午茶时光")
+        self.assertEqual(eq["assistMode"], "冠位助战仅礼装")
+        self.assertEqual(eq["assistEquip"], [["迦勒底午餐时光"], None, ["迦勒底午茶时光"]])
+        with self.assertRaises(ValueError):
+            bbc_profile.equipment_page(page, "其它五星")
+
+    def test_complete_message_matching(self):
+        self.assertTrue(bbc_profile.is_bbc_complete_message("页面1任务结束！已完成设定次数刷本任务！", allow_script=False))
+        self.assertFalse(bbc_profile.is_bbc_complete_message("页面1任务结束！已完成设定次数脚本任务！", allow_script=False))
+        self.assertTrue(bbc_profile.is_bbc_complete_message("页面1任务结束！ 已完成设定次数脚本任务！", allow_script=True))
+        self.assertFalse(bbc_profile.is_bbc_complete_message("发生异常", allow_script=True))
+
+
+class OverflowTests(unittest.TestCase):
+    def test_boxes_match_burn_ui_boxes_json(self):
+        boxes = json.loads((REPO_ROOT / "BBC-Watch" / "burn_ui" / "boxes.json").read_text(encoding="utf-8"))
+        for key, rect in overflow.OVERFLOW_BOXES.items():
+            self.assertEqual(tuple(boxes[key]), rect)
+
+    def test_pil_and_bgr_agree(self):
+        from PIL import Image
+        import cv2
+        import numpy as np
+
+        def make_pil(*keys):
+            im = Image.new("RGB", (1280, 720))
+            for key in keys:
+                im.paste(overflow.overflow_template_pil(key), overflow.OVERFLOW_BOXES[key])
+            return im
+
+        for keys, expected in [((), False), (("full",), False), (("enter",), False), (("full", "enter"), True)]:
+            pil_im = make_pil(*keys)
+            bgr_im = cv2.cvtColor(np.asarray(pil_im), cv2.COLOR_RGB2BGR)
+            with self.subTest(keys=keys):
+                self.assertEqual(overflow.is_overflow_pil(pil_im), expected)
+                self.assertEqual(overflow.is_overflow_bgr(bgr_im), expected)
+
+    def test_zipapp_bundling_loads_shared_modules_and_assets(self):
+        sys.path.insert(0, str(REPO_ROOT / "BBC-Watch-Lite" / "build_src"))
+        try:
+            import bundle as lite_bundle
+        finally:
+            sys.path.pop(0)
+        with tempfile.TemporaryDirectory() as td:
+            stub = Path(td) / "stub.exe"
+            stub.write_bytes(b"")
+            out = Path(td) / "lite-test.zip"
+            lite_bundle.bundle(str(stub), str(out))
+            code = (
+                "import sys; "
+                f"sys.path.insert(0, {str(out)!r}); "
+                "import bbc_shared.paths, bbc_shared.planner, bbc_shared.bbc_profile, bbc_shared.overflow; "
+                "a = bbc_shared.overflow.overflow_template_bytes('full'); "
+                "b = bbc_shared.overflow.overflow_template_bytes('enter'); "
+                "assert a.startswith(b'\\x89PNG') and b.startswith(b'\\x89PNG'), 'bad png'"
+            )
+            proc = subprocess.run(
+                [sys.executable, "-I", "-B", "-X", "utf8", "-c", code],
+                cwd=td,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -3,9 +3,19 @@ from __future__ import annotations
 import json
 import os
 import sys
-import tempfile
 import zipfile
 from pathlib import Path
+import _shared
+
+_shared.ensure()
+from bbc_shared.paths import (
+    atomic_write as atomic,
+    find_adb_exe,
+    find_maafgo_root,
+    find_resource_root,
+    read_json,
+    write_json,
+)
 
 VERSION = "0.1.5"
 FROZEN = bool(getattr(sys, "frozen", False))
@@ -22,37 +32,13 @@ def asset(name):
             return z.read(name)
     return (Path(getattr(sys, "_MEIPASS", HOME)) / name).read_bytes()
 
-def atomic(path, data):
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle, temp = tempfile.mkstemp(dir=str(path.parent), prefix="fgo-", suffix=".tmp")
-    try:
-        with os.fdopen(handle, "wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(temp, path)
-    finally:
-        Path(temp).unlink(missing_ok=True)
-
-def write_json(path, obj):
-    atomic(path,(json.dumps(obj, ensure_ascii=False, indent=2, allow_nan=False)+"\n").encode("utf-8"))
-
-def read_json(path):
-    return json.loads(Path(path).read_text(encoding="utf-8-sig"))
-
 def guess_root():
-    for root in (HOME,HOME.parent):
-        if (root/"resource").is_dir() or (root/"assets/resource").is_dir():
-            return root
-    return HOME
+    return find_maafgo_root(HOME)
 
 def defaults():
     root = guess_root()
     bbc = root/"BBchannel"
-    adb = next((str(p) for p in [root/"adb.exe", root/"platform-tools/adb.exe",
-        bbc/"dist/BBchannel64/airtest/core/android/static/adb/windows/adb.exe",
-        bbc/"dist/BBchannel/airtest/core/android/static/adb/windows/adb.exe"] if p.is_file()), "")
+    adb = str(find_adb_exe(root=root, bbc_dir=bbc) or "")
     return dict(root=str(root), resource="", bbc_dir=str(bbc) if bbc.is_dir() else "",
                 bbc_exe="", host="127.0.0.1", port=25001, adb=adb, serial="", connect=True,
                 csv="", chaldea="", latest=False, teams={}, segments={}, apple="keep", start_segment=1,
@@ -107,9 +93,7 @@ def save(raw):
     return c
 
 def resource_root(c):
-    if c["resource"]: return Path(c["resource"]).resolve()
-    root=Path(c["root"])
-    return next((p for p in (root/"resource",root/"assets/resource",HOME/"resource") if p.is_dir()),root/"resource")
+    return find_resource_root(Path(c["root"]), explicit=c["resource"], extra_candidates=(HOME/"resource",), prefer_assets=False)
 
 def resolve_csv(c):
     if not c["csv"].strip(): raise ValueError("请先选择 CSV 文件或使用示例排班。")

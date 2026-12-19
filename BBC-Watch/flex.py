@@ -3,60 +3,36 @@ import ctypes as c
 import hashlib
 import json
 import time
+import _shared
+
+_shared.ensure()
+from bbc_shared.bbc_profile import (
+    THIRD_SLOT_KEY,
+    index_servants_by_sn,
+    read_single_page,
+    resolve_passive_third,
+    validate_passive_third,
+)
+from bbc_shared.planner import is_manual_normal_equip
 
 BUILD = '9ae07a667eb3705a5775bef56c50f9d476aeb5ea5d856022d787d5ff7b20f102'
-THIRD = 'servant_2_name'
-
-
-def validate(page):
-    if page.get('server') != 'CH' or page.get('assistIdx') not in (0, 1):
-        raise ValueError('自由第三位仅支持国服、第一或第二位助战')
-    if not all(page.get(f'servant_{i}_name') for i in range(3)):
-        raise ValueError('请先在 BBC 填满前排三人')
-    if page.get('specialKeys') or not page.get('round1_turns'):
-        raise ValueError('需要普通周回策略')
-    for key, actions in page.items():
-        if not key.startswith('round') or not actions or key.endswith('_turns'):
-            continue
-        if key.endswith(('_skill', '_extraSkill')):
-            for action in actions:
-                parts = action if isinstance(action, list) else [action]
-                if (len(parts) not in (1, 2) or parts[0] not in (1,2,3,4,5,6,10,11,12)
-                        or (len(parts)==2 and parts[1] not in (1,2))):
-                    raise ValueError(f'{key} 含第三人操作、换人或特殊技能 {action}')
-        elif key.endswith('_np') and all(n in (1,2) for n in actions):
-            continue
-        else:
-            raise ValueError(f'{key} 可能依赖第三人，暂不支持条件、高级配卡或第三人宝具')
+THIRD = THIRD_SLOT_KEY
+validate = validate_passive_third
+read_page = read_single_page
 
 
 def profiles(page, servants, batches):
     validate(page)
-    names = {}
-    for name, info in servants.items():
-        names.setdefault(str(info.get('SN')), []).append(name)
+    by_sn = index_servants_by_sn(servants)
     result = []
     for batch in batches:
         ids = batch['ids']
-        support = page['assistIdx']
-        fixed = 1-support
-        if ids[support] or str(servants[page[f'servant_{fixed}_name']]['SN']) != ids[fixed]:
-            raise ValueError('BBC 前两位与 CSV 固定从者或助战位置不符')
         if batch['team']['onFieldSvts'][2]['grandSvt'] or any(
-                row[0]=='3' and (row[2]=='其它五星' or row[4]) for row in batch['manual']):
+                row[0]=='3' and (is_manual_normal_equip(row[2]) or row[4]) for row in batch['manual']):
             raise ValueError('第三位需为普通自有从者，不可带手动礼装或形象要求')
-        choices = names.get(ids[2], [])
-        if not ids[2] or len(choices)!=1:
-            raise ValueError(f'BBC 第三位 SN 无法唯一匹配 {ids[2]}')
-        result.append(dict(page, servant_2_name=choices[0]))
+        name = resolve_passive_third(page, by_sn, ids[:3])
+        result.append(dict(page, servant_2_name=name))
     return result
-
-
-def read_page(path):
-    data = json.loads(path.read_text(encoding='utf-8-sig'))
-    if set(data) != {'page0'}:
-        raise ValueError('自由第三位要求 BBC 仅开一个策略页')
-    return data['page0']
 
 
 def open_file(bbc, h, path):

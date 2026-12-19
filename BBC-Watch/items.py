@@ -1,19 +1,18 @@
 """Consumable policy shared between planning and the two local runtimes."""
-import re
+import _shared
 
-def tea_mode(value):
-    if value in ('使用','开启'): return True
-    if value in ('','不使用','关闭'): return False
-    raise ValueError('未知茶壶选项 '+value)
+_shared.ensure()
+from bbc_shared.planner import is_support_name, parse_bond_level, parse_tea_mode
+
+tea_mode = parse_tea_mode
 
 def milestones(rows):
     levels={}
     for a in rows:
         value=a.get('本段到达等级','').strip()
-        if not value or a['从者']=='助战': continue
-        match=re.fullmatch(r'Lv\.\s*(\d+)',value)
-        if not match: raise ValueError('无法识别等级 '+value)
-        level=int(match[1])
+        if not value or is_support_name(a['从者']): continue
+        level=parse_bond_level(value,strict_prefix=True)
+        if level is None: raise ValueError('无法识别等级 '+value)
         if 10<=level<15: levels[a['从者ID']]=level
     return levels
 

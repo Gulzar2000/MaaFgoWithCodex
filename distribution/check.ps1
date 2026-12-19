@@ -5,6 +5,8 @@ if (!(Test-Path -LiteralPath $python)) { throw '请先安装 BBC-Watch 运行环
 $previous = $env:FGOSHIFT_HOME
 Push-Location $root
 try {
+    & $python -B -X utf8 -m unittest discover -s bbc_shared/tests -v
+    if ($LASTEXITCODE) { throw '共享模块测试失败' }
     Set-Location BBC-Watch
     & $python -B -X utf8 -m unittest
     if ($LASTEXITCODE) { throw '命令行版测试失败' }

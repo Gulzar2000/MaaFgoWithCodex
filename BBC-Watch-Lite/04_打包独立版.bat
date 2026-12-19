@@ -11,7 +11,7 @@ if errorlevel 1 goto fail
 set "BUILDPY=.buildpy\Scripts\python.exe"
 "%BUILDPY%" -m pip install -r requirements-build.txt
 if errorlevel 1 goto fail
-"%BUILDPY%" -m PyInstaller --noconfirm --clean --onefile --windowed --add-data "overflow;overflow" --add-data "ember_worker.py;." --add-binary "native\webview.dll;native" --add-data "native\NOTICE.txt;native" --name BBC-Watch-Lite-Portable --collect-all cv2 --add-data "panel.html;." --add-data "report.html;." --add-data "cn_signatures.json;." --add-data "samples\demo.csv;samples" gui_app.py
+"%BUILDPY%" -m PyInstaller --noconfirm --clean --onefile --windowed --paths ".." --add-data "..\bbc_shared\assets;bbc_shared\assets" --add-data "ember_worker.py;." --add-binary "native\webview.dll;native" --add-data "native\NOTICE.txt;native" --name BBC-Watch-Lite-Portable --collect-all cv2 --add-data "panel.html;." --add-data "report.html;." --add-data "cn_signatures.json;." --add-data "samples\demo.csv;samples" gui_app.py
 if errorlevel 1 goto fail
 echo 完成。打开 dist 文件夹即可找到 BBC-Watch-Lite-Portable.exe。识图仍需选择外部 MaaFgo 安装目录。
 pause
