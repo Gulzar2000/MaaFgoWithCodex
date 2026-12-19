@@ -1,6 +1,6 @@
 # MaaFgoWithCodex 接手指南
 
-先区分 [命令行版](BBC-Watch/快速开始.md) 与 [Lite 桌面版](BBC-Watch-Lite/README.md)，两者共用纯 Python 的 `bbc_shared` 模块（含 `bbc_tcp.py` 本地 TCP 协议与弹窗分类）与满仓双模板。本页下方命令适用于命令行版。命令行版默认 `auto` 自动优先使用 BBC 本机 TCP 接口（可 `--tcp`/`--bbc-mode gui` 切换），进度在 `plans/`；Lite 使用 TCP，进度在 FGOShiftData，禁止跨入口自动续跑。两套入口各有同名 maa_bridge.py，测试必须在各自独立进程运行。根目录执行 `pwsh -File .\distribution\check.ps1` 可检查 `bbc_shared` 与两套入口。上游源码和轮换工具的边界见 [结构说明](distribution/README.md)。
+项目只有一个 [BBC-Watch](BBC-Watch/桌面使用.md)。界面和命令行共用 scheduler.py 的段推进、控制互斥和 bbc_shared 基础模块。先分清任务类型。多策略从地图开始，通过 rotation.cmd schedule 复用 FGOShiftData；路线轮换从队伍确认页开始，通过 rotation.cmd chain 复用 plans 下的 history.jsonl。禁止跨类型盲目恢复。路线模式支持 TCP 与窗口控制，多策略使用本机 TCP。根目录运行 pwsh -File .\distribution\check.ps1 验证，见 [结构说明](distribution/README.md)。
 
 本仓库在 MaaFgo 基础上增加了 Windows 简中服的 BBchannel 轮换和异常值守。处理轮换任务时从 [快速开始](BBC-Watch/快速开始.md)、[实测记录](BBC-Watch/交接文档.md) 和 [命令说明](BBC-Watch/命令行与换队.md) 入手。下列命令在仓库内的 `BBC-Watch` 目录执行。
 

@@ -9,7 +9,7 @@ from bbc_shared.bbc_tcp import (
     BBCError,
     DEFAULT_HOST,
     DEFAULT_PORT,
-    classify_popups,
+    classify_popups, checked_popups, set_verified_count, run_times as _tcp_run_times,
     probe as tcp_probe,
     request as tcp_request,
 )
@@ -128,10 +128,7 @@ def win_handle():
 
 
 def _tcp_popups():
-    popups = tcp_call('get_popups').get('popups')
-    if not isinstance(popups, list) or not all(isinstance(v, dict) for v in popups):
-        raise BBCError('BBC 弹窗格式无效。')
-    return popups
+    return checked_popups(tcp_call)
 
 
 def _tcp_snapshot(timeout=4.0):
@@ -156,16 +153,6 @@ def _tcp_snapshot(timeout=4.0):
     if ui.get('start_status') == 'scheduled':
         return 'unknown', '启动调度中', h, status, ui, popups
     return 'idle', '', h, status, ui, popups
-
-
-def _tcp_run_times(status):
-    raw = (status.get('battle_settings') or {}).get('run_times')
-    if raw is None or isinstance(raw, bool):
-        return None
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return None
 
 
 def _check_tcp_device(status):
@@ -721,10 +708,7 @@ def execute(action, count=None, timeout=43200, *, connect_mumu_path=None, connec
                     raise RuntimeError(f'次数恢复不一致：预期 {old}，实际 {restored}')
             print('次数写入及恢复通过', old)
             return 0
-        tcp_call('set_run_times', times=count)
-        got = _tcp_run_times(tcp_call('get_status'))
-        if got != count:
-            raise RuntimeError(f'次数回读不一致，禁止启动：预期 {count}，实际 {got}')
+        set_verified_count(tcp_call, count)
         print('count', count, flush=True)
         if action == 'set':
             return 0

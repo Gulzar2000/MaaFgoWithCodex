@@ -19,10 +19,9 @@ try {
     }
     & .\rotation.cmd rehearse --csv .\data\example.csv --batch 1 --through 2
     if ($LASTEXITCODE) { throw '示例 rehearse 失败' }
-    $env:FGOSHIFT_HOME = Join-Path $PWD "debug/lite-$([guid]::NewGuid())"
-    Set-Location ..\BBC-Watch-Lite
+    $env:FGOSHIFT_HOME = Join-Path $PWD "debug/panel-$([guid]::NewGuid())"
     & $python -B -X utf8 tests/test_shift.py
-    if ($LASTEXITCODE) { throw 'Lite 测试失败' }
+    if ($LASTEXITCODE) { throw '排班及桌面测试失败' }
 } finally {
     $env:FGOSHIFT_HOME = $previous
     Pop-Location

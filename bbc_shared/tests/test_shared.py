@@ -237,19 +237,22 @@ class OverflowTests(unittest.TestCase):
                 self.assertEqual(overflow.is_overflow_bgr(bgr_im), expected)
 
     def test_zipapp_bundling_loads_shared_modules_and_assets(self):
-        sys.path.insert(0, str(REPO_ROOT / "BBC-Watch-Lite" / "build_src"))
+        sys.path.insert(0, str(REPO_ROOT / "BBC-Watch" / "build_src"))
         try:
-            import bundle as lite_bundle
+            import bundle as watch_bundle
         finally:
             sys.path.pop(0)
         with tempfile.TemporaryDirectory() as td:
             stub = Path(td) / "stub.exe"
             stub.write_bytes(b"")
-            out = Path(td) / "lite-test.zip"
-            lite_bundle.bundle(str(stub), str(out))
+            out = Path(td) / "watch-test.zip"
+            watch_bundle.bundle(str(stub), str(out))
             code = (
                 "import sys; "
                 f"sys.path.insert(0, {str(out)!r}); "
+                "import gui_app, gui.report, config_store; "
+                "assert b'BBC-Watch' in config_store.asset('gui/panel.html'); "
+                "assert config_store.asset('gui/native/webview.dll').startswith(b'MZ'); "
                 "import bbc_shared.paths, bbc_shared.planner, bbc_shared.bbc_profile, bbc_shared.bbc_tcp, bbc_shared.overflow, bbc_shared.viewport, bbc_shared.cn_profile; "
                 "a = bbc_shared.overflow.overflow_template_bytes('full'); "
                 "b = bbc_shared.overflow.overflow_template_bytes('enter'); "

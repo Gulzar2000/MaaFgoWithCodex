@@ -18,7 +18,7 @@ from bbc_shared.paths import (
 )
 from bbc_shared.viewport import valid_xy
 
-VERSION = "0.1.5"
+VERSION = "0.2.0"
 FROZEN = bool(getattr(sys, "frozen", False))
 ARCHIVE = Path(getattr(globals().get("__loader__"), "archive", "") or ".")
 ZIPPED = ARCHIVE.is_file() and not FROZEN
@@ -38,7 +38,8 @@ def guess_root():
 
 def defaults():
     root = guess_root()
-    bbc = root/"BBchannel"
+    bbc = HOME/"runtime/BBchannel"
+    if not bbc.is_dir(): bbc = root/"BBchannel"
     adb = str(find_adb_exe(root=root, bbc_dir=bbc) or "")
     return dict(root=str(root), resource="", bbc_dir=str(bbc) if bbc.is_dir() else "",
                 bbc_exe="", host="127.0.0.1", port=25001, adb=adb, serial="", connect=True,

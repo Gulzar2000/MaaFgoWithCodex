@@ -125,7 +125,7 @@ def make_segment(key,rows):
         raise ValueError(f"第 {first}～{last} 局的编队名或茶壶开关缺失，或同段中填写不一致。")
     return Segment(first,last,teams.pop(),switches.pop(),tuple(out[i] for i in sorted(out)),support)
 
-def parse_bytes(raw,path=Path("输入.csv")):
+def read_groups(raw, *, compact=False):
     content,enc=decode(raw)
     reader=csv.reader(io.StringIO(content,newline=""),strict=True)
     header=None
@@ -140,14 +140,22 @@ def parse_bytes(raw,path=Path("输入.csv")):
             if header is None:
                 header=vals
                 columns=set(header)
-                if len(columns)!=len(header) or columns not in (set(FIELDS),set(FIELDS)-{"冠位礼装"}):
+                if compact:
+                    required={"起始局","结束局","位置","从者","从者ID","普通礼装","茶壶"}
+                    if len(columns)!=len(header) or not required.issubset(columns):
+                        raise ValueError("路线轮换表头有重复或缺列："+"、".join(sorted(required-columns)))
+                elif len(columns)!=len(header) or columns not in (set(FIELDS),set(FIELDS)-{"冠位礼装"}):
                     missing="、".join(x for x in FIELDS if x not in header)
                     extra="、".join(x for x in header if x not in FIELDS)
                     raise ValueError(f"请核对 16 列表头，普通排班可省略冠位礼装列。缺少「{missing or '无'}」，额外「{extra or '无'}」。")
                 continue
+            # 旧版六槽表的助战行有时多一个尾逗号；不允许丢弃非空内容。
+            if compact and len(vals)>len(header) and not any(vals[len(header):]):
+                vals=vals[:len(header)]
             if len(vals)!=len(header): raise ValueError(f"第 {no} 行有 {len(vals)} 列，应有 {len(header)} 列。")
             d=dict(zip(header,vals))
             d.setdefault("冠位礼装","")
+            d.setdefault("战斗形象","")
             if not d["起始局"] and not d["结束局"] and previous:
                 key=previous
             else:
@@ -156,13 +164,18 @@ def parse_bytes(raw,path=Path("输入.csv")):
             if key!=previous:
                 expected=previous[1]+1 if previous else 1
                 if key[0]!=expected: raise ValueError(f"第 {no} 行应从第 {expected} 局开始，实际从第 {key[0]} 局开始。拒绝跳段、重叠和倒序。")
-                if rows: pieces.append(make_segment(previous,rows))
+                if rows: pieces.append((previous,rows))
                 previous,rows=key,[]
             rows.append((no,d))
     except csv.Error as e:
         raise ValueError(f"CSV 第 {reader.line_num} 行附近的引号或分隔符有误。{e}") from e
     if not rows: raise ValueError("没有排班数据。")
-    pieces.append(make_segment(previous,rows))
+    pieces.append((previous,rows))
+    return pieces,enc
+
+def parse_bytes(raw,path=Path("输入.csv")):
+    groups,enc=read_groups(raw)
+    pieces=[make_segment(key,rows) for key,rows in groups]
     return Schedule(tuple(pieces),hashlib.sha256(raw).hexdigest(),enc,Path(path))
 
 def read_schedule(path):

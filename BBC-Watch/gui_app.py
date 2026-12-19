@@ -1,4 +1,4 @@
-"""BBC-Watch Lite 局域外不可达的本机面板。CLI 及 EXE 共用入口。"""
+"""BBC-Watch 局域外不可达的本机面板。CLI 及 EXE 共用入口。"""
 from __future__ import annotations
 import sys,os
 from pathlib import Path
@@ -9,16 +9,16 @@ import base64, collections, json, secrets, threading, time, webbrowser, subproce
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from config_store import DATA,PROGRESS,VERSION,asset,load,save,validate,resolve_csv,sample_path
 from csv_schedule import read_schedule
-from report import summary,offline
-from scheduler_engine import Engine,progress,rehearse
+from gui.report import summary,offline
+from scheduler import Engine,progress,rehearse,validate_start
 from adb_viewport import ADB, encode_png
 from vision import Vision,save_mark,validate_grand
 from catalog import benchmark,Catalog
 from team_files import describe,export,inspect_team
-from bbc_client import BBC
+from battle_session import BBC
 from formation_changer import FormationChanger,support_page,support_target
 from profile_cn import identify,list_type
-import desktop_window as desktop
+from gui import desktop_window as desktop,route_job
 
 def pick(kind):
     if os.name!="nt": raise ValueError("本机文件窗口仅用于 Windows。也可直接输入完整路径。")
@@ -50,6 +50,7 @@ class App:
         self.im=None
         self.last=None
         self.preview=""
+        self.route_preview=None
         self.report=b""
         self.token=secrets.token_hex(24)
         self.log("只读检查已就绪。列表缩放和实机联调需要单独确认。")
@@ -91,6 +92,21 @@ class App:
                 try:self.system_dialog(text,title,level)
                 except Exception as exc:self.log("系统提醒未能显示。"+str(exc))
 
+    def route_work(self,c,job):
+        try:
+            route_job.run(c,job,self.cancel,self.log)
+        except Exception as exc:
+            self.log(str(exc))
+        finally:
+            self.busy=False
+
+    def archive_progress(self):
+        if PROGRESS.exists():
+            if progress().get("phase") in ("running","launching","audit"): raise ValueError("请先核对战斗计数。")
+            PROGRESS.replace(DATA/("progress_"+str(time.time_ns())+".json"))
+            self.log("旧进度已归档，下一次运行从指定段开始。")
+        return {}
+
     def handle(self,d):
         op=d.get("op")
         if op=="status": return self.status()
@@ -99,7 +115,7 @@ class App:
             self.log("收到停止请求，请等待当前调用结束并查看 BBC。")
             return {}
         if op=="init":
-            return dict(c=load(),data=str(DATA),version=VERSION,desktop=bool(self.window and self.window.ready),system=desktop.WINDOWS)
+            return dict(routes=route_job.routes(),c=load(),data=str(DATA),version=VERSION,desktop=bool(self.window and self.window.ready),system=desktop.WINDOWS)
         if op in ("dialog_test","confirm","warn"):
             if op=="dialog_test":
                 text="系统弹窗正常。\n这次仅测试提醒，没有操作游戏或启动 BBC。"
@@ -122,12 +138,29 @@ class App:
                 threading.Thread(target=self.server.shutdown,daemon=True).start()
                 return {}
             if op=="archive":
-                if PROGRESS.exists():
-                    if progress().get("phase") in ("running","launching","audit"): raise ValueError("请先核对战斗计数。")
-                    PROGRESS.replace(DATA/("progress_"+str(time.time_ns())+".json"))
-                    self.log("旧进度已归档，下一次运行从指定段开始。")
-                return {}
+                import bbc
+                handle=bbc.lock()
+                try:
+                    return self.archive_progress()
+                finally:
+                    bbc.k.CloseHandle(bbc.w.HANDLE(handle))
             c=validate(d["c"])
+            if op in ("route_preview","route_start"):
+                options=d.get("options")
+                job=route_job.prepare(c,options)
+                if op=="route_preview":
+                    self.route_preview=job["token"]
+                    return job
+                if not self.route_preview or self.route_preview!=job["token"]:
+                    raise ValueError("请先预览当前参数，确认计划后再执行。")
+                route_job.authorize(c,options,job,d)
+                if progress().get("phase") not in (None,"done"):
+                    raise ValueError("多策略排班仍有未结束的进度，请先核对。")
+                self.cancel.clear()
+                self.busy=True
+                self.route_preview=None
+                threading.Thread(target=self.route_work,args=(c,job),daemon=False).start()
+                return dict(msg="已提交路线轮换。停止请求会在安全边界生效，不会强杀 BBC。")
             if op=="inspect_team":
                 return dict(msg=inspect_team(d.get("file","")))
             if op=="save":
@@ -246,20 +279,7 @@ class App:
             if op=="live":
                 if d.get("ack")!=s.digest or d.get("command") not in ("start","resolved","audit") or type(d.get("one"))!=bool:
                     raise ValueError("请先确认实机联调。")
-                if c["ember"]=="store":
-                    import ember_handler
-                    ember_handler.files(c)
-                    if c["return_steps"]:
-                        view=Vision(c)
-                        for i in range(1,c["return_steps"]+1):
-                            if "route"+str(i) not in view.marks: raise ValueError(f"请先取样满仓回程第 {i} 步。")
-                    if c["storage"]=="sell" and (c["stars"]!=[4] or d.get("allow_sale") is not True):
-                        raise ValueError("请确认仅变还四星种火，或将保管室满改为暂停。")
-                saved=progress()
-                first=saved["index"] if saved.get("csv")==s.digest else c["start_segment"]-1
-                for seg in s.segments[first:first+1 if d["one"] else None]:
-                    if describe(c,seg,True).get("limit_notice") and not d.get("mlb_checked"):
-                        raise ValueError("请在 BBC 中核对助战满破筛选，再勾选已核对。")
+                validate_start(c,s,d["one"],d.get("allow_sale"),d.get("mlb_checked"))
                 save(c)
                 self.cancel.clear()
                 self.busy=True
@@ -287,7 +307,7 @@ class Local(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.path_ok(): return self.send(403,b"{}")
         app=self.server.app
-        if self.path=="/"+app.token+"/": return self.send(200,asset("panel.html"),"text/html")
+        if self.path=="/"+app.token+"/": return self.send(200,asset("gui/panel.html"),"text/html")
         if self.path.split("?")[0]=="/"+app.token+"/report" and app.report: return self.send(200,app.report,"text/html")
         self.send(404,b"{}")
 
@@ -351,7 +371,7 @@ def _serve(server,url,mode):
             elif not desktop.dialog(reason+"\n\n是否使用兼容网页版？也可稍后双击 05_兼容网页版.bat。","打开方式","confirm"):
                 return
             mode="browser"
-        print("BBC-Watch Lite  "+VERSION+"\n本机面板地址\n"+url,flush=True)
+        print("BBC-Watch  "+VERSION+"\n本机面板地址\n"+url,flush=True)
         if mode=="browser" and not webbrowser.open(url):
             if desktop.WINDOWS:desktop.dialog("请在本机浏览器中打开以下地址。\n"+url,"面板地址")
         while runner.is_alive():runner.join(.5)

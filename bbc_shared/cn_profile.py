@@ -1,4 +1,4 @@
-"""CN 1280x720 numerical UI signatures shared across BBC-Watch and BBC-Watch-Lite."""
+"""CN 1280x720 numerical UI signatures shared across BBC-Watch."""
 from __future__ import annotations
 
 import json

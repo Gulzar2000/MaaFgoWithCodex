@@ -1,0 +1,2 @@
+*.bat -text whitespace=cr-at-eol
+samples/demo.csv -text whitespace=cr-at-eol

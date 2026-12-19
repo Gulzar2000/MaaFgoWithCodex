@@ -8,7 +8,7 @@ import _shared
 
 _shared.ensure()
 from bbc_shared.bbc_profile import is_bbc_complete_message, validate_bbc_team_dict
-from bbc_shared.bbc_tcp import BBCError, read_exact, request
+from bbc_shared.bbc_tcp import BBCError, checked_popups, request, set_verified_count
 from bbc_shared.paths import find_bbc_exe
 
 def bbc_path(c):
@@ -86,9 +86,7 @@ class BBC:
         return s
 
     def popups(self):
-        p=self.call("get_popups").get("popups")
-        if not isinstance(p,list) or not all(isinstance(v,dict) for v in p): raise BBCError("BBC 弹窗格式无效。")
-        return p
+        return checked_popups(self.call)
 
     def prepare(self):
         if self.host not in ("127.0.0.1","localhost","::1"): raise BBCError("实机模式要求 BBC 与调度器运行在同一台电脑上。")
@@ -97,7 +95,7 @@ class BBC:
         except ConnectionRefusedError:
             path=bbc_path(self.c)
             self.log("启动指定的 BBC，等待 TCP 就绪。")
-            subprocess.Popen([str(path)],cwd=str(path.parent))
+            subprocess.Popen([str(path)],cwd=str(path.parents[2] if path.parent.parent.name.lower()=="dist" else path.parent))
         until=time.monotonic()+40
         while time.monotonic()<until:
             try:
@@ -123,12 +121,10 @@ class BBC:
         if self.c["apple"]!="keep":
             r=self.call("set_apple_type",apple_type=self.c["apple"])
             if r.get("warning") or r.get("apple_type")!=self.c["apple"]: raise BBCError("苹果设置未能确认。")
-        self.call("set_run_times",times=n)
+        set_verified_count(self.call,n)
         self.check_device()
         ui=self.call("get_ui_status")
         if ui.get("servant_slots")!=[True,True,True]: raise BBCError("BBC 前三位有空位，停止。")
-        if int(self.call("get_status").get("battle_settings",{}).get("run_times",-1))!=n:
-            raise BBCError("BBC 回读刷本次数不一致。")
         if self.popups(): raise BBCError("载入配队后出现提示，禁止自动确认。")
         self.log(f"已回读 BBC 配队设置的 {n} 局。文件 {path.name}")
 

@@ -1,7 +1,7 @@
 """Generate local Chaldea documents and run a single explicit batch."""
 from pathlib import Path
 import items
-import argparse, csv, io, json, itertools, subprocess, sys, hashlib
+import argparse, io, json, subprocess, sys, hashlib
 import _shared
 
 _shared.ensure()
@@ -9,7 +9,6 @@ from bbc_shared.paths import find_adb_exe, find_servant_info_table
 from bbc_shared.adb_util import list_authorized_local_devices
 from bbc_shared.bbc_profile import index_servants_by_sn
 from bbc_shared.planner import (
-    decode_csv_bytes,
     is_manual_normal_equip,
     is_support_name,
     normalize_name,
@@ -38,15 +37,14 @@ def plan(source):
         if len(ids)!=1: raise ValueError('冠位礼装无法唯一匹配 '+value)
         return dict(id=next(iter(ids)),mlb=mlb)
     people={str(s['id']):s['name'] for s in catalog['servants']}
-    content,_=decode_csv_bytes(source.read_bytes())
-    rows=list(csv.DictReader(io.StringIO(content,newline='')))
-    end=0
+    from csv_schedule import read_groups
+    groups,_=read_groups(source.read_bytes(),compact=True)
     result=[]
-    for (start,last),group in itertools.groupby(rows,lambda a:(int(a['起始局']),int(a['结束局']))):
+    for (start,last),lines in groups:
+        group=[row for _,row in lines]
         group=sorted(group,key=lambda a:int(a['位置']))
-        if start!=end+1 or last<start or [a['位置'] for a in group]!=list('123456'):
+        if [a['位置'] for a in group]!=list('123456'):
             raise ValueError(f'局次或槽位错误 {start}')
-        end=last
         if len({items.tea_mode(a['茶壶']) for a in group})!=1: raise ValueError('同批茶壶设置冲突')
         slots=[]; manual=[]; empty=[]
         for a in group:
@@ -72,7 +70,7 @@ def plan(source):
                 manual.append([a[k] for k in ('位置','从者','普通礼装','冠位礼装','战斗形象')])
             slots.append(item)
         if sum(is_support_name(a['从者']) for a in group)!=1: raise ValueError('助战槽异常')
-        result.append(dict(start=start,end=end,count=end-start+1,empty=empty,manual=manual,ids=[a['从者ID'] for a in group],levels=items.milestones(group),tea=group[0]['茶壶'],
+        result.append(dict(start=start,end=last,count=last-start+1,empty=empty,manual=manual,ids=[a['从者ID'] for a in group],levels=items.milestones(group),tea=group[0]['茶壶'],
             names=[a['从者'] for a in group],team=dict(onFieldSvts=slots[:3],backupSvts=slots[3:])))
     if not result: raise ValueError('空计划')
     return result
@@ -150,19 +148,23 @@ def doctor(csv_path):
         lines.append(f'BBC TCP: {exc}')
     return '\n'.join(lines)
 
-def rehearse(batches, start_batch=1, through_batch=None, dream_budget=0, flex_third=False, count=None):
-    """Pure-memory segment rehearsal (never writes plans/, connects ADB, or opens BBC)."""
+def route_segments(batches, start_batch, through_batch, dream_budget, flex_third, count):
+    """One plan for GUI preview, CLI rehearsal and live route execution."""
     if through_batch is None:
         through_batch = len(batches)
     if not 1 <= start_batch <= through_batch <= len(batches):
-        raise ValueError('演练批次区间无效')
+        raise ValueError('批次区间无效')
     selected = batches[start_batch-1:through_batch]
     if through_batch > start_batch and not all(compatible(selected[0], t, flex_third) for t in selected):
-        raise ValueError('演练区间内固定前排、冠位、助战或手动要求变化')
+        raise ValueError('区间内固定前排、冠位、助战或手动要求变化')
     counts = [t['count'] if count is None else count for t in selected]
     if any(not 1 <= n <= min(t['count'], 999) for t, n in zip(selected, counts)):
-        raise ValueError('演练批次数量越界')
+        raise ValueError('批次数量越界')
     segments = items.build_segments(selected, counts, dream_budget, allow_merge=(count is None), start_batch=start_batch)
+    return selected, counts, segments
+
+def rehearse(batches, start_batch=1, through_batch=None, dream_budget=0, flex_third=False, count=None):
+    _,_,segments=route_segments(batches,start_batch,through_batch,dream_budget,flex_third,count)
     summary = []
     for seg in segments:
         b = seg['batch']
@@ -181,8 +183,14 @@ def rehearse(batches, start_batch=1, through_batch=None, dream_budget=0, flex_th
         })
     return summary
 
+def plan_directory(batches):
+    return BASE/'plans'/hashlib.sha256(json.dumps(batches,ensure_ascii=False).encode()).hexdigest()[:12]
+
 def main():
-    p=argparse.ArgumentParser()
+    if sys.argv[1:2]==['schedule']:
+        from scheduler import command_line
+        return command_line(sys.argv[2:])
+    p=argparse.ArgumentParser(epilog='使用桌面多策略排班请执行 rotation.cmd schedule --help')
     p.add_argument('action',choices=['plan','check','doctor','rehearse','inspect','form','run','teach','chain','dream','grand','reenter'])
     p.add_argument('--blue-budget',type=int,default=0,help='本次重进共允许使用的青铜果实数，不含 BBC 批内补体')
     p.add_argument('--copper-budget',type=int,default=0,help='重进赤铜果实总数，每个 10 AP')
@@ -256,8 +264,12 @@ def main():
         for seg in result:
             print(seg)
         return
+    import os
+    expected=os.environ.get("BBC_WATCH_CSV_SHA256")
     batches=plan(args.csv)
-    directory=BASE/'plans'/hashlib.sha256(json.dumps(batches,ensure_ascii=False).encode()).hexdigest()[:12]
+    if expected and hashlib.sha256(args.csv.read_bytes()).hexdigest()!=expected:
+        raise RuntimeError("CSV 已变化，请重新预览。")
+    directory=plan_directory(batches)
     directory.mkdir(parents=True,exist_ok=True)
     for i,b in enumerate(batches,1):
         (directory/f'{i:03}.json').write_text(json.dumps(b,ensure_ascii=False,indent=2),encoding='utf8')
@@ -316,19 +328,24 @@ def main():
         if not args.route or not args.through or not args.batch<args.through<=len(batches):
             p.error('指定 --route 和 --through 结束批次')
         refs=route.load(args.route,allow_direct=True) if args.sell_unlocked else route.load(args.route)
-        selected=batches[args.batch-1:args.through]
-        if not all(compatible(b,t,args.flex_third) for t in selected): p.error('固定前排、冠位、助战或手动要求变化，需分开运行')
+        selected,counts,segments=route_segments(batches,args.batch,args.through,args.dream_budget,args.flex_third,args.count)
         if args.flex_third:
             import flex
             sync=flex.Sync(bbc,directory)
             pages=flex.profiles(sync.original,sync.servants,selected)
             print('BBC 将按批同步第三位',[page[flex.THIRD] for page in pages],'原策略备份',sync.directory/'original.json')
-        counts=[t['count'] if args.count is None else args.count for t in selected]
-        if any(not 1<=n<=min(t['count'],999) for t,n in zip(selected,counts)): p.error('批次数量越界')
         subprocess.run(bridge+['check',str(directory)],cwd=BASE,check=True,timeout=180)
-        segments=items.build_segments(selected,counts,args.dream_budget,allow_merge=(args.count is None),start_batch=args.batch)
         log=directory/'history.jsonl'
+        if expected:
+            from scheduler import progress
+            if progress().get("phase") not in (None,"done"):
+                raise RuntimeError("仍有多策略任务需要核对。")
+            previous=log.read_text(encoding="utf8").splitlines()[-1:] if log.exists() else []
+            if previous!=json.loads(os.environ["BBC_WATCH_HISTORY"]):
+                raise RuntimeError("预览后执行记录已变化，请重新预览。")
         if args.resume_loot:
+            if len(segments)<2 or len(segments[0]['batch_nums'])!=1:
+                raise RuntimeError("起始段已合并，不能跳过多批。请重新核对续接区间。")
             last=json.loads(log.read_text(encoding='utf8').splitlines()[-1])
             if last[1:]!=[args.route,args.batch,counts[0],'complete'] or state()[0]!='idle' or not route.matches(o.frame(),'loot',refs):
                 raise RuntimeError('战利品页、BBC 或最近完成记录不符')
@@ -342,8 +359,16 @@ def main():
             if extra is not None: entry.append(extra)
             with log.open('a',encoding='utf8') as f:
                 print(json.dumps(entry,ensure_ascii=False),file=f)
-        for seg_idx,seg in enumerate(segments):
-            if args.resume_loot and seg_idx==0: continue
+            print('路线记录',args.route,'批次',batch_ref,status,n,flush=True)
+        from scheduler import Step, dispatch
+        def check_stop():
+            if expected and hashlib.sha256(args.csv.read_bytes()).hexdigest()!=expected:
+                raise RuntimeError('运行期间 CSV 已变化，已暂停。')
+            stop=os.environ.get('BBC_WATCH_STOP_FILE')
+            if stop and Path(stop).exists():
+                raise RuntimeError('已在安全边界停止，请核对历史记录。')
+
+        def run_segment(seg_idx,seg):
             if args.flex_third and seg_idx==0:
                 sync.apply(args.batch,pages[0])
             if seg_idx>0:
@@ -370,6 +395,7 @@ def main():
                         expect_bbc_running=False,model=args.ai_model or recovery.DEFAULT_MODEL,bridge_cmd=bridge,
                     ),'route')
                 if state()[0]!='idle' or not o.foreground(): raise RuntimeError('游戏或 BBC 未就绪')
+                check_stop()
                 if prev_seg['post_feed']:
                     prev_path=directory/f"{prev_seg['last_batch_num']:03}.json"
                     if json.loads(prev_path.read_text(encoding='utf8'))!=batches[prev_seg['last_batch_num']-1]:
@@ -396,6 +422,7 @@ def main():
                     model=args.ai_model or recovery.DEFAULT_MODEL,bridge_cmd=bridge,
                 ),'form')
                 subprocess.run(bridge+['form',str(path),o.SERIAL],cwd=BASE,check=True,timeout=300)
+            check_stop()
             items.set_fire(bbc,seg['batch'],seg['bbc_grants'])
             record(batch_ref,seg['count'],'pending')
             if not (args.ai_recover or args.sell_unlocked):
@@ -419,6 +446,7 @@ def main():
                     _,_,cur_h=state()
                     rc,event,body=bbc.wait_with_monitor(cur_h,43200,still_limit=args.still,progress_limit=args.progress,detect_full=args.sell_unlocked)
                     if rc==0: break
+                    check_stop()
                     if event=='inventory' and args.sell_unlocked:
                         import burn
                         def verify():
@@ -440,6 +468,8 @@ def main():
                     ),f'bbc_{event}')
                     remaining=res.remaining_runs or rem_guess
             record(batch_ref,seg['count'],'complete')
+            return Step.NEXT
+        dispatch(segments,1 if args.resume_loot else 0,run_segment,check_stop)
         return
     if state()[0]!='idle' or not o.foreground(): raise RuntimeError('需要 BBC 空闲、游戏在前台队伍确认页')
     if args.action=='grand':

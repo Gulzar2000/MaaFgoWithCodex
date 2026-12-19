@@ -2,11 +2,11 @@
 import hashlib
 from pathlib import Path
 from team_files import describe
-from bbc_client import BBC
+from battle_session import BBC
 from adb_viewport import endpoint
 from formation_changer import FormationChanger
 from vision import Vision
-from scheduler_engine import Engine, progress
+from scheduler import Engine, progress
 from config_store import sample_path
 
 def review(c,s,one=True):

@@ -17,7 +17,7 @@ H=wt.HWND
 UINT=wt.UINT
 WM_CLOSE=0x10
 WM_NCDESTROY=0x82
-_TITLES="BBC-Watch Lite · 羁绊轮换调度台"
+_TITLES="BBC-Watch · 羁绊轮换调度台"
 
 def _fn(lib,name,result,*args):
     f=getattr(lib,name)
@@ -30,7 +30,7 @@ def dialog(text,title="温馨提示",level="warning",owner=None):
     if not WINDOWS: return None
     show=_fn(ct.WinDLL("user32",use_last_error=True),"MessageBoxW",I,H,wt.LPCWSTR,wt.LPCWSTR,UINT)
     flags={"warning":0x30,"error":0x10,"info":0x40,"confirm":0x30|4|0x100}[level]
-    code=show(owner,str(text).replace("\x00","")[:1650],"BBC-Watch Lite · "+title,flags|0x10000|0x40000)
+    code=show(owner,str(text).replace("\x00","")[:1650],"BBC-Watch · "+title,flags|0x10000|0x40000)
     if not code: raise ct.WinError(ct.get_last_error())
     return code==6 if level=="confirm" else True
 
@@ -53,7 +53,7 @@ def result_notice(state,one,error="",cancelled=False):
     return None
 
 def _library_path():
-    raw=asset("native/webview.dll")
+    raw=asset("gui/native/webview.dll")
     if hashlib.sha256(raw).hexdigest()!=HASH: raise RuntimeError("窗口组件校验失败，请重新解压完整安装包。")
     dest=DATA/"runtime"/("webview-"+HASH[:16]+".dll")
     if not dest.is_file() or hashlib.sha256(dest.read_bytes()).hexdigest()!=HASH:

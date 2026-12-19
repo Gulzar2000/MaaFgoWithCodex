@@ -1,6 +1,0 @@
-.buildpy/
-build/
-dist/
-*.spec
-FGOShiftData/
-__pycache__/

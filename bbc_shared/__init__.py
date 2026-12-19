@@ -1,4 +1,4 @@
-"""Shared pure-Python utilities and canonical assets for BBC-Watch and BBC-Watch-Lite."""
+"""Shared pure-Python utilities and canonical assets for BBC-Watch."""
 
 VERSION = "1.0.0"
 

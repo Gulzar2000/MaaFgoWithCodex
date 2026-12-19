@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from csv_schedule import equip_info
 from config_store import asset,atomic
-from dreamfire_handler import candidates
+from items import candidates
 import json
 
 def summary(s):
@@ -24,6 +24,6 @@ def summary(s):
                 similar={k:sorted(v) for k,v in names.items() if len({t[0] for t in v})>1})
 
 def offline(s,file):
-    report=asset("report.html").decode()
+    report=asset("gui/report.html").decode()
     raw=json.dumps(summary(s),ensure_ascii=False,separators=(",",":")).replace("<",r"\u003c").replace(">",r"\u003e").replace("&",r"\u0026")
     atomic(file,report.replace("/*DATA*/null",raw).encode())

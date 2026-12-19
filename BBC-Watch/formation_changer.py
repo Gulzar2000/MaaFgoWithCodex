@@ -1,7 +1,7 @@
 """只在 BBC 空闲时操作。识别不到、复核不一致和重复候选均中止。"""
 from __future__ import annotations
 import time
-from maa_bridge import Maa
+from formation_matcher import Maa
 from profile_cn import list_type,GRAND_POINTS,GRAND_BOXES,is_grand,is_confirm,support_badges,equip_star,is_support,first_support_button
 from adb_viewport import BlankFrame,vision
 from catalog import Catalog,servant_box,equip_box,slot_centre

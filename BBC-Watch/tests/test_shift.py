@@ -5,9 +5,9 @@ from types import SimpleNamespace
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import config_store as store
 from csv_schedule import parse_bytes,read_schedule,FIELDS,equip_info
-from dreamfire_handler import candidates
-from bbc_client import request,parse_report,Report,check_team
-from scheduler_engine import Engine,initial,audit,fingerprint,rehearse
+from items import candidates
+from battle_session import request,parse_report,Report,check_team
+from scheduler import Engine,initial,audit,fingerprint,rehearse
 from adb_viewport import Viewport,infer_viewport,vision
 from formation_changer import FormationChanger,Halt,InventoryFull,ZOOM
 from profile_cn import GRAND_POINTS
@@ -353,7 +353,7 @@ class LocalMatcher(unittest.TestCase):
         except RuntimeError: self.skipTest("需要本地 OpenCV")
 
     def test_numpy_and_nonempty_card(self):
-        from maa_bridge import Maa,load_matcher,_numpy_internal_import
+        from formation_matcher import Maa,load_matcher,_numpy_internal_import
         with tempfile.TemporaryDirectory() as td:
             root=Path(td)
             m=Maa(make_test_root(root))
@@ -488,7 +488,7 @@ class SupportTypes(unittest.TestCase):
 
     def test_independent_four_combinations(self):
         from formation_changer import template_set,GRAND
-        from report import summary
+        from gui.report import summary
         with tempfile.TemporaryDirectory() as td:
             p=Path(td)/"bbc.json"
             for friend in (False,True):
@@ -572,7 +572,7 @@ class SupportTypes(unittest.TestCase):
 
 class Changes(unittest.TestCase):
     def test_third(self):
-        from third_slot import sync
+        from team_files import sync
         from team_files import runtime_team
         seg=parse_bytes(DEMO).segments[0]
         with tempfile.TemporaryDirectory() as td:
@@ -638,7 +638,7 @@ class Changes(unittest.TestCase):
 
 class SoloTests(unittest.TestCase):
     def test_slot_combinations(self):
-        from solo_front import solo_page
+        from bbc_shared.bbc_profile import solo_page
         people={str(i):[str(i)] for i in range(1,4)}
         for assist in range(1,4):
             for main in range(1,4):
@@ -675,7 +675,7 @@ class SoloTests(unittest.TestCase):
                 with self.assertRaises(ValueError):runtime_team(dict(cfg,team_modes={},third='2'),seg)
     def test_owned_carry_equipment(self):
         from team_files import runtime_team
-        from solo_front import equipment_page
+        from bbc_shared.bbc_profile import equipment_page
         with tempfile.TemporaryDirectory() as td:
             folder=Path(td)
             page=dict(bbc_obj(),server="CH",round1_turns=1,round1_turn0_skill=[4,[11,2]],
@@ -702,7 +702,7 @@ class SoloTests(unittest.TestCase):
             self.assertEqual(equipment_page(page,"午茶 · 满破")["fullEquip"],1)
 
     def test_action_guards(self):
-        from solo_front import validate_solo
+        from bbc_shared.bbc_profile import validate_solo
         p=dict(server='CH',assistIdx=0,servant_0_name='好友',servant_1_name='甲',servant_2_name='乙',round1_turns=1)
         for k,v in [('turn0_skill',[4]),('turn0_np',[2]),('turn0_skill',[[11,2]]),
                     ('turn0_skill',[[12,1,4]]),('turn0_strategy',[1]),('turn0_condition',[1])]:
@@ -710,9 +710,9 @@ class SoloTests(unittest.TestCase):
         with self.assertRaises(ValueError): validate_solo(p,'1')
         with self.assertRaises(ValueError): store.validate({'team_modes':{'A':'7'}})
 
-class LiteTests(unittest.TestCase):
+class DesktopTests(unittest.TestCase):
     def test_auto_placeholder_gender(self):
-        from third_slot import enabled
+        from team_files import enabled
         for name,expected in [('岸波白野(男性)',True),('岸波白野(女性)',False),('岸波白野',False)]:
             for idx in (0,1,2):
                 page=dict(assistIdx=idx,servant_2_name=name)

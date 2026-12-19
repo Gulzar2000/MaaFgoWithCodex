@@ -120,3 +120,29 @@ def classify_popups(popups) -> tuple[str, str]:
     if other_msgs:
         return "dialog", " | ".join(other_msgs)
     return "", ""
+
+
+def run_times(status):
+    raw = (status.get('battle_settings') or {}).get('run_times')
+    if raw is None or isinstance(raw, bool):
+        return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def checked_popups(call):
+    popups = call("get_popups").get("popups")
+    if not isinstance(popups, list) or not all(isinstance(value, dict) for value in popups):
+        raise BBCError("BBC 弹窗格式无效。")
+    return popups
+
+
+def set_verified_count(call, count):
+    if type(count) is not int or not 1 <= count <= 999:
+        raise BBCError("BBC 每段次数要求 1 至 999。")
+    call("set_run_times", times=count)
+    actual = run_times(call("get_status"))
+    if actual != count:
+        raise BBCError(f"次数回读不一致，禁止启动：预期 {count}，实际 {actual}")

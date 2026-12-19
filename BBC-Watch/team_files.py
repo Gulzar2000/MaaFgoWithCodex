@@ -4,9 +4,39 @@ from copy import deepcopy
 from pathlib import Path
 from config_store import DATA,read_json,write_json,binding
 from csv_schedule import equip_info,normalized
-from bbc_client import check_team
-import third_slot
+from battle_session import check_team
 import hashlib,json,ntpath,re
+
+from functools import lru_cache
+from bbc_shared.bbc_profile import (
+    SOLO_CHOICES as CHOICES,
+    index_servants_by_sn,
+    resolve_passive_third,
+)
+from bbc_shared.paths import find_servant_info_table
+
+def enabled(c,page):
+    return c.get('third') in CHOICES or c.get('third','auto')=='sync' or (c.get('third','auto')=='auto' and page['assistIdx']!=2 and page['servant_2_name']=='岸波白野(男性)')
+
+def table(c):
+    roots=[]
+    if c.get('bbc_dir'): roots.append(Path(c['bbc_dir']))
+    if c.get('bbc_exe'): roots.append(Path(c['bbc_exe']).parent)
+    return find_servant_info_table(roots)
+
+@lru_cache(maxsize=3)
+def index(path,digest):
+    return index_servants_by_sn(read_json(path))
+
+def lookup(c):
+    p=table(c)
+    return index(p,hashlib.sha256(p.read_bytes()).digest())
+
+def sync(c,page,seg):
+    people=lookup(c)
+    ids={m.slot:str(int(m.sid)) for m in seg.members}
+    front_ids=[ids.get(i+1,'') for i in range(3)]
+    return resolve_passive_third(page,people,front_ids)
 
 def _options(value):
     if value is None: return set()
@@ -73,7 +103,7 @@ def describe(c,seg,strict=False):
     names=[obj[f"servant_{i}_name"] for i in range(3)]
     if obj["assistIdx"]+1!=seg.support_slot:
         raise ValueError(f"第 {seg.key} 局，CSV 指定第 {seg.support_slot} 位助战，BBC 配队指定第 {obj['assistIdx']+1} 位助战。请核对对应配队，不会自动挪动位置。")
-    from solo_front import EQUIPMENT_MODES,equipment_page
+    from bbc_shared.bbc_profile import EQUIPMENT_MODES,equipment_page
     mode=front_mode(c,seg)
     original=obj
     owned=mode in ("1","2","3")
@@ -83,7 +113,7 @@ def describe(c,seg,strict=False):
             obj=equipment_page(obj,friend.get("普通礼装"),friend.get("冠位礼装"))
         except ValueError as exc:
             raise ValueError(f"第 {seg.key} 局 · {exc}") from exc
-    elif obj.get("assistMode") in EQUIPMENT_MODES and third_slot.enabled(dict(c,third=mode),obj):
+    elif obj.get("assistMode") in EQUIPMENT_MODES and enabled(dict(c,third=mode),obj):
         raise ValueError(f"第 {seg.key} 局助战参与手法，需要指定从者。仅礼装样板请配合自有主力使用。")
     kind,pairs=_support_info(obj,None if owned else seg)
     out={"names":names,"mode":kind,"warnings":[],"rebase":[]}
@@ -94,23 +124,23 @@ def describe(c,seg,strict=False):
         out["warnings"].append(filters+"。满破筛选 fullEquip = "+str(obj.get("fullEquip","未设置"))+"，请在 BBC 核实。")
         out["limit_notice"]=True
     c=dict(c,third=mode)
-    if mode in third_slot.CHOICES:
-        from solo_front import solo_page,validate_solo
+    if mode in CHOICES:
+        from bbc_shared.bbc_profile import solo_page,validate_solo
         ids=[""]*3
         for member in seg.members:
             if member.slot<=3: ids[member.slot-1]=member.sid
         try:
             slot=validate_solo(obj,mode)
-            page=solo_page(obj,third_slot.lookup(c),ids,mode)
+            page=solo_page(obj,lookup(c),ids,mode)
         except ValueError as exc:
             raise ValueError(f"第 {seg.key} 局 · {exc}") from exc
         out["updates"]={k:v for k,v in page.items() if k not in original or v!=original[k]}
         for i in range(3):
             if i!=page["assistIdx"]: names[i]=page[f"servant_{i}_name"]
         out["mode"]+=f" · 一人队主力在第 {slot} 位"
-    elif third_slot.enabled(c,obj):
+    elif enabled(c,obj):
         try:
-            names[2]=third_slot.sync(c,obj,seg)
+            names[2]=sync(c,obj,seg)
             out["updates"]={"servant_2_name":names[2]}
         except ValueError as ex:
             if strict: raise

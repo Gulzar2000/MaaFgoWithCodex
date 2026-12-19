@@ -6,14 +6,14 @@ from pathlib import Path
 from config_store import DATA,VERSION,atomic
 from vision import Vision
 from catalog import Catalog
-from maa_bridge import Maa
+from formation_matcher import Maa
 from csv_schedule import normalized,equip_info
 from formation_changer import template_set,TEA
 
 def inspect_install(c,s):
-    notes=["BBC-Watch Lite "+VERSION+" 本机检查","Python "+platform.python_version(),"CSV 指纹 "+s.digest[:12]]
+    notes=["BBC-Watch "+VERSION+" 本机检查","Python "+platform.python_version(),"CSV 指纹 "+s.digest[:12]]
     errors=[]
-    import ember_handler,third_slot
+    import ember_handler,team_files
     try:
         ember_handler.files(c)
         notes.append("种火整理 · 找到逐张流程，尚需实机验证。")
@@ -21,7 +21,7 @@ def inspect_install(c,s):
         notes.append("种火整理 · "+str(e))
         if c["ember"]=="store": errors.append(notes[-1])
     try:
-        db=third_slot.lookup(c)
+        db=team_files.lookup(c)
         ids={str(int(m.sid)) for seg in s.segments for m in seg.members if m.slot<=3}
         missing=sorted(k for k in ids if len(db.get(k,[]))!=1)
         notes.append(f"BBC 自有前排 · {len(ids)} 个 ID，无法唯一匹配 {len(missing)} 个。"+" ".join(missing))

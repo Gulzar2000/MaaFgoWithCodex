@@ -8,7 +8,7 @@
 
 static wchar_t exe[32768], dirpath[32768], interpreter[32768], commandline[32768];
 static int error_box(const wchar_t *why) {
-    MessageBoxW(NULL,why,L"BBC-Watch Lite · 羁绊轮换",MB_ICONERROR | MB_OK);
+    MessageBoxW(NULL,why,L"BBC-Watch · 羁绊轮换",MB_ICONERROR | MB_OK);
     return 1;
 }
 int WINAPI wWinMain(HINSTANCE h, HINSTANCE old, LPWSTR args, int show) {
@@ -23,7 +23,7 @@ int WINAPI wWinMain(HINSTANCE h, HINSTANCE old, LPWSTR args, int show) {
         wcscpy(interpreter,dirpath);
         wcscat(interpreter,names[i]);
         if (GetFileAttributesW(interpreter) != INVALID_FILE_ATTRIBUTES) break;
-        if (i == 1) return error_box(L"没有找到 MaaFgo 自带的 python 文件夹。\n请把 BBC-Watch Lite.exe 放进与 python、resource 同级的 MaaFgo 主目录再双击。");
+        if (i == 1) return error_box(L"没有找到 MaaFgo 自带的 python 文件夹。\n请把 BBC-Watch.exe 放进与 python、resource 同级的 MaaFgo 主目录再双击。");
     }
     /* -c inserts the archive path explicitly even with python3xx._pth. */
     int size = swprintf(commandline,32768,L"\"%ls\" -B -X utf8 -c \"import sys;sys.path.insert(0,sys.argv[1]);import gui_app;gui_app.main()\" \"%ls\"",interpreter,exe);

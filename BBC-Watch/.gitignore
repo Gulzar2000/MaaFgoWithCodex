@@ -9,3 +9,9 @@ plans/
 routes/
 __pycache__/
 *.local.json
+.buildpy/
+build/
+dist/
+*.spec
+FGOShiftData/
+!gui/native/webview.dll
