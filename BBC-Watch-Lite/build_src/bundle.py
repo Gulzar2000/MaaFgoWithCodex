@@ -10,8 +10,8 @@ def bundle(stub,exe):
             if p.name!="collect_refs.py": z.write(p,p.name)
         for p in sorted(shared.glob("*.py")):
             z.write(p,f"bbc_shared/{p.name}")
-        for rel in ("overflow/full.png","overflow/enter.png"):
+        for rel in ("overflow/full.png","overflow/enter.png","cn_signatures.json"):
             z.write(shared/"assets"/rel,f"bbc_shared/assets/{rel}")
-        for rel in ("native/webview.dll","native/NOTICE.txt","cn_signatures.json","samples/demo.csv","report.html","panel.html"):
+        for rel in ("native/webview.dll","native/NOTICE.txt","samples/demo.csv","report.html","panel.html"):
             z.write(root/rel,rel)
 if __name__=='__main__': bundle(*sys.argv[1:3])

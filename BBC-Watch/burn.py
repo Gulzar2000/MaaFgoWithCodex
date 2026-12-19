@@ -14,6 +14,7 @@ from bbc_shared.overflow import (
     is_overflow_pil,
     overflow_template_pil,
 )
+from bbc_shared.viewport import BlankFrame, normalize_pil
 
 ROOT = Path(__file__).with_name('burn_ui')
 
@@ -26,9 +27,12 @@ class BurnError(RuntimeError):
 
 
 def normalize(im):
-    if abs(im.width / im.height - 16/9) > .01:
-        raise BurnError('变还仅支持 16:9')
-    return im.convert('RGB').resize((1280, 720))
+    try:
+        return normalize_pil(im, (1280, 720))[0]
+    except BlankFrame:
+        raise
+    except ValueError as exc:
+        raise BurnError('变还仅支持横屏有效 16:9 画面') from exc
 
 
 @lru_cache(None)
@@ -57,7 +61,13 @@ def frame():
 def wait(*keys, seconds=8):
     end = time.monotonic() + seconds
     while True:
-        im = frame()
+        try:
+            im = frame()
+        except BlankFrame:
+            if time.monotonic() >= end:
+                raise BurnError('变还等待期间画面持续纯色或黑屏')
+            time.sleep(.35)
+            continue
         if all(match(im, k) for k in keys):
             return im
         if time.monotonic() >= end:
@@ -77,22 +87,29 @@ class Session:
     def tap(self, x, y, *keys, delay=.65):
         self.guard()
         raw = o.frame()
-        im = normalize(raw)
+        try:
+            im, vp = normalize_pil(raw, (1280, 720))
+        except (BlankFrame, ValueError) as exc:
+            raise BurnError(str(exc)) from exc
         require(im, *keys)
         if not o.foreground():
             raise BurnError('FGO 已离开前台')
-        o.adb(f'shell:input tap {round(x*raw.width/1280)} {round(y*raw.height/720)}')
+        px, py = vp.map_point(x, y, 1280, 720)
+        o.adb(f'shell:input tap {px} {py}')
         time.sleep(delay)
 
     def select(self):
         self.guard()
         raw = o.frame()
-        im = normalize(raw)
+        try:
+            im, vp = normalize_pil(raw, (1280, 720))
+        except (BlankFrame, ValueError) as exc:
+            raise BurnError(str(exc)) from exc
         require(im, *LIST, 'plain', 'grey', 'disabled', 'top')
         # Android input swipe does not hold long enough. Release even if ADB fails.
         def motion(kind, x, y):
-            return (f'shell:input touchscreen motionevent {kind} '
-                    f'{round(x*raw.width/1280)} {round(y*raw.height/720)}')
+            px, py = vp.map_point(x, y, 1280, 720)
+            return f'shell:input touchscreen motionevent {kind} {px} {py}'
         try:
             o.adb(motion('DOWN', 136, 248))
             time.sleep(.65)
@@ -143,9 +160,10 @@ def overflow(im):
 
 
 def blocked(im):
-    if im is None or abs(im.width/im.height-16/9) > .01:
+    try:
+        im = normalize(im)
+    except (BlankFrame, ValueError, BurnError):
         return False
-    im = normalize(im)
     return any(match(im, k) for k in ('full', 'shop', 'confirm'))
 
 

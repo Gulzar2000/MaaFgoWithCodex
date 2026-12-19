@@ -9,7 +9,7 @@ COLUMNS=('normal','bond','reward')
 CENTERS=(390,640,890)
 MARKS={'popup':(466,95),'choose':(1058,278),'commit':(1090,648),'edit':(525,618),
        'filtered':(925,114),'reset':(118,614),'apply':(955,614),
-       **dict.fromkeys(COLUMNS,(659,2))}
+       'normal':(659,2),'reward':(659,2)}
 
 def match(area,template):
     if any(x<y for x,y in zip(area.shape,template.shape)): return -1,None
@@ -40,18 +40,27 @@ def yellow(im):
 
 class Editor:
     def __init__(self,a,targets):
+        if len(targets)!=3: raise ValueError('冠位槽目标须为 3 项')
         self.a=a
-        self.targets=targets
+        # Always ignore and protect the middle fixed bond CE slot (index 1).
+        self.targets=[targets[0],None,targets[2]]
         self.marks={}
         for key in [*MARKS,'star']:
             self.marks[key]=cv2.imdecode(np.fromfile(ROOT/(key+'.png'),np.uint8),1)
         self.faces={}
-        for i,t in enumerate(targets):
+        for i in (0,2):
+            t=self.targets[i]
             if t:
                 for kind in ('list','team'):
                     face=a._load_equip_template(t['id'],getattr(a,'equip_'+kind+'_dirs'),kind)
                     if not face: raise ValueError(f'冠位礼装缺少 {kind} 图标 {t}')
                     self.faces[i,kind]=face[1]
+
+    def _protect_fixed(self,im,original):
+        x=CENTERS[1]
+        region=np.s_[271:346,x-85:x+85]
+        if cv2.absdiff(im[region],original[region]).mean()>6:
+            raise RuntimeError('中间固定羁绊礼装槽发生变化，停止提交')
 
     def marked(self,im,key):
         x,y=MARKS[key]
@@ -73,20 +82,23 @@ class Editor:
             raise RuntimeError('冠位界面不符 '+key)
         return im
 
-    def click(self,x,y):
+    def click(self,x,y,*,page=None):
         import bbc
         if bbc.state()[0]!='idle' or not bbc.o.foreground(): raise RuntimeError('游戏或 BBC 状态变化')
-        if y>=645 and not self.marked(self.read('edit'),'commit'):
+        if page is not None:
+            self.read(page)
+        elif y>=645 and not self.marked(self.read('edit'),'commit'):
             raise RuntimeError('最终决定按钮已变化')
         if not self.a.controller.post_click(x,y).wait().succeeded: raise RuntimeError('点击失败')
         time.sleep(1)
 
     def replace(self,i):
+        if i==1: raise RuntimeError('禁止访问中间固定羁绊礼装槽')
         self.read('popup')
         self.click(CENTERS[i],308)
         key=COLUMNS[i]
         im=self.read(key)
-        if i!=1 and card(im,self.faces[i,'list'])[0]<.90:
+        if card(im,self.faces[i,'list'])[0]<.90:
             if self.marked(im,'filtered') and im[114:144,925:1016,2].mean()>150:
                 self.click(970,130)
                 self.read('reset')
@@ -104,14 +116,14 @@ class Editor:
                 score2,p2=card(self.read(key),self.faces[i,'list'])
                 if score2<.90 or max(abs(x-y) for x,y in zip(pt,p2))>2:
                     raise RuntimeError('礼装列表未静止')
-                self.click(*p2)
+                self.click(*p2,page=key)
                 im=self.read(key)
                 if not self.marked(im,'choose') or not preview(im,self.faces[i,'team']):
                     raise RuntimeError('冠位礼装预览不符')
                 self.click(1135,303)
                 if not self.right(self.read('popup'),i): raise RuntimeError('礼装或满破状态不符')
                 return
-            if i==1 or turn==13: break
+            if turn==13: break
             if not self.a.controller.post_swipe(616,640,616,510,620).wait().succeeded:
                 raise RuntimeError('礼装翻页失败')
             time.sleep(.9)
@@ -122,16 +134,21 @@ class Editor:
         self.click(*self.a._equip_slot_center(slot))
         original=self.read('popup')
         changed=False
-        for i,t in enumerate(self.targets):
+        for i in (0,2):
+            t=self.targets[i]
             if t and not self.right(self.read('popup'),i):
                 if not change: raise RuntimeError('冠位礼装未通过复核 '+str(t))
                 self.replace(i)
+                self._protect_fixed(self.read('popup'),original)
                 changed=True
         for _ in range(2):
             im=self.read('popup')
-            if not all(self.right(im,i) for i in range(3)): raise RuntimeError('三格礼装复核失败')
+            if not all(self.right(im,i) for i in (0,2)): raise RuntimeError('三格礼装复核失败')
             for i,x in enumerate(CENTERS):
                 if self.targets[i]: continue
+                if i==1:
+                    self._protect_fixed(im,original)
+                    continue
                 region=np.s_[271:346,x-85:x+85]
                 if cv2.absdiff(im[region],original[region]).mean()>6:
                     raise RuntimeError('未指定的冠位礼装发生变化，停止提交')

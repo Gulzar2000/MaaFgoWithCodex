@@ -24,7 +24,9 @@ class ControlTests(unittest.TestCase):
         with patch.object(bbc,'state',return_value=('halt','fail',42)):
             self.assertNotEqual(bbc.wait(42,1),0)
     def test_route(self):
-        im=Image.new('RGB',(932,524),'white')
+        import numpy as np
+        rng=np.random.default_rng(5)
+        im=Image.fromarray(rng.integers(100,240,(524,932,3),dtype=np.uint8))
         refs={step:[im.crop(r) for r in boxes] for step,(boxes,_) in route.STEPS.items()}
         self.assertTrue(route.matches(im,'quest',refs))
         im.paste('black',(566,131,577,146))

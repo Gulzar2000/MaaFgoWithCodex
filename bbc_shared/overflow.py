@@ -5,6 +5,7 @@ import io
 from functools import lru_cache
 
 from .paths import load_asset_bytes
+from .viewport import BlankFrame, normalize_pil
 
 OVERFLOW_BOXES = {
     "full": (441, 147, 826, 275),
@@ -29,11 +30,14 @@ def overflow_template_pil(key: str):
 
 
 def is_overflow_pil(im, tolerance: float = OVERFLOW_TOLERANCE) -> bool:
-    if im is None or abs(im.width / im.height - 16 / 9) > 0.01:
+    if im is None:
+        return False
+    try:
+        normalized, _ = normalize_pil(im, (1280, 720))
+    except (BlankFrame, ValueError):
         return False
     from PIL import ImageChops, ImageStat
 
-    normalized = im.convert("RGB").resize((1280, 720))
     for key, box in OVERFLOW_BOXES.items():
         delta = ImageChops.difference(normalized.crop(box), overflow_template_pil(key))
         if max(ImageStat.Stat(delta).mean) > tolerance:

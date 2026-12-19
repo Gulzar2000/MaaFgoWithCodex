@@ -1,10 +1,15 @@
 """Local reference matching for the CN 16:9 Grand Duel layout. No general map fallback."""
+from functools import lru_cache
 from pathlib import Path
 import time
 import refill
 from maa_paths import RESOURCES
 from PIL import Image,ImageChops,ImageStat
 import observer as o
+import _shared
+
+_shared.ensure()
+from bbc_shared.viewport import BlankFrame, infer_viewport_pil, normalize_pil
 
 # Coordinates on a normalized client image, excluding the emulator title bar.
 # Multiple crops keep player names, AP and varying rewards out of the references.
@@ -18,8 +23,7 @@ STEPS={
 BASE=Path(__file__).resolve().parent/'routes'
 
 def normalized(im):
-    if abs(im.width/im.height-16/9)>.01: raise ValueError('只支持横屏16:9')
-    return im.convert('RGB').resize((932,524))
+    return normalize_pil(im,(932,524))[0]
 
 def directory(name):
     import re
@@ -60,7 +64,10 @@ def load(name, *, allow_direct=False):
     return refs
 
 def matches(im,step,refs,offset=0):
-    frame=normalized(im)
+    try:
+        frame=normalized(im)
+    except (BlankFrame,ValueError):
+        return False
     rects=STEPS[step][0]
     if len(rects)!=len(refs[step]): return False
     for i,(rect,ref) in enumerate(zip(rects,refs[step])):
@@ -82,7 +89,10 @@ def target(im,step,refs):
     x,y=STEPS[step][1]
     if step!='support': return (x,y) if matches(im,step,refs) else None
     import cv2,numpy as np
-    frame=normalized(im)
+    try:
+        frame=normalized(im)
+    except (BlankFrame,ValueError):
+        return None
     if not support_page(frame,refs): return None
     # Locate portrait at any fully visible row, then check all three cards,
     # servant name and NP in that same row. No fallback to a different unit.
@@ -98,14 +108,22 @@ def support_page(frame,refs):
     header=frame.crop(STEPS['support'][0][0])
     return max(ImageStat.Stat(ImageChops.difference(header,refs['support'][0])).mean)<=5
 
+@lru_cache(maxsize=4)
+def _formation_template(name):
+    import numpy as np
+    with Image.open(RESOURCES/'cn/image/battle'/f'{name}.png') as file:
+        return np.asarray(file.convert('RGB'))
+
 def formation(im):
     import cv2,numpy as np
-    frame=np.asarray(im.convert('RGB').resize((1280,720)))
+    try:
+        frame=np.asarray(normalize_pil(im,(1280,720))[0])
+    except (BlankFrame,ValueError):
+        return False
     for name,x in [('配置变更',194),('开始任务',1101)]:
-        with Image.open(RESOURCES/'cn/image/battle'/f'{name}.png') as file:
-            template=np.asarray(file.convert('RGB'))
+        template=_formation_template(name)
         region=frame[632:720,x-15:x+template.shape[1]+15]
-        if cv2.matchTemplate(region,template,cv2.TM_CCOEFF_NORMED).max()<.85: return False
+        if cv.matchTemplate(region,template,cv2.TM_CCOEFF_NORMED).max()<.85: return False
     return True
 
 def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=False,sell_unlocked=False):
@@ -118,6 +136,11 @@ def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=Fals
         scrolls=0
         while time.monotonic()<until:
             im=o.frame()
+            try:
+                norm=normalized(im)
+            except BlankFrame:
+                time.sleep(.3)
+                continue
             if sell_unlocked:
                 import burn
                 if burn.overflow(im):
@@ -127,22 +150,34 @@ def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=Fals
                         return advance(refs,budget,record,start='quest',stop_before_confirm=stop_before_confirm)
                     except Exception as exc:
                         raise burn.BurnError(f'变还后未能重进原关：{exc}') from exc
-            if step=='confirm' and not refs[step] and support_page(normalized(im),refs):
+            if step=='confirm' and not refs[step] and support_page(norm,refs):
                 time.sleep(.45)
-                if support_page(normalized(o.frame()),refs):
+                try:
+                    fresh_norm=normalized(o.frame())
+                except BlankFrame:
+                    time.sleep(.3)
+                    continue
+                if support_page(fresh_norm,refs):
                     refill.guard()
                     budget.finish(record)
                     break
                 continue
             selected=target(im,step,refs)
-            if step=='support' and not selected and support_page(normalized(im),refs):
+            if step=='support' and not selected and support_page(norm,refs):
                 time.sleep(.6)
                 fresh=o.frame()
-                if target(fresh,step,refs) or not support_page(normalized(fresh),refs): continue
+                try:
+                    fresh_norm=normalized(fresh)
+                except BlankFrame:
+                    time.sleep(.3)
+                    continue
+                if target(fresh,step,refs) or not support_page(fresh_norm,refs): continue
                 if scrolls>=5: raise RuntimeError('助战列表未找到指定从者与礼装，保留现场')
                 refill.guard()
-                x=fresh.width//2
-                o.adb(f'shell:input swipe {x} {round(fresh.height*.81)} {x} {round(fresh.height*.5)} 620')
+                vp=infer_viewport_pil(fresh)
+                sx,sy1=vp.map_point(466,round(524*.81),932,524)
+                _,sy2=vp.map_point(466,round(524*.5),932,524)
+                o.adb(f'shell:input swipe {sx} {sy1} {sx} {sy2} 620')
                 scrolls+=1
                 time.sleep(1.2)
                 continue
@@ -153,13 +188,19 @@ def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=Fals
             if selected:
                 time.sleep(.45)
                 fresh=o.frame()
+                try:
+                    vp=infer_viewport_pil(fresh)
+                except BlankFrame:
+                    time.sleep(.3)
+                    continue
                 if im.size==fresh.size and target(fresh,step,refs)==selected:
                     refill.guard()
                     if step=='confirm':
                         budget.finish(record)
                         if stop_before_confirm: return
                     x,y=selected
-                    o.adb(f'shell:input tap {round(x*im.width/932)} {round(y*im.height/524)}')
+                    px,py=vp.map_point(x,y,932,524)
+                    o.adb(f'shell:input tap {px} {py}')
                     time.sleep(1.4)
                     break
             time.sleep(.7)

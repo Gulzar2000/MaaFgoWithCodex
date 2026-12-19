@@ -5,6 +5,9 @@ import argparse, csv, io, json, itertools, subprocess, sys, hashlib
 import _shared
 
 _shared.ensure()
+from bbc_shared.paths import find_adb_exe, find_servant_info_table
+from bbc_shared.adb_util import list_authorized_local_devices
+from bbc_shared.bbc_profile import index_servants_by_sn
 from bbc_shared.planner import (
     decode_csv_bytes,
     is_manual_normal_equip,
@@ -50,11 +53,12 @@ def plan(source):
             support=is_support_name(a['从者'])
             if not support and people.get(a['从者ID'])!=a['从者']:
                 raise ValueError(a['从者']+' ID 不匹配')
-            grand=bool(a['冠位礼装'] or a.get('牵绊礼装'))
+            grand=bool(parse_equip_spec(a.get('冠位礼装',''))[0])
             item={'svtId':0 if support else int(a['从者ID']),'grandSvt':grand}
             if support: item['supportType']='friend'
             if grand and not support:
-                item['grandTargets']=[target(a.get(k)) for k in ('普通礼装','牵绊礼装','冠位礼装')]
+                # Middle fixed bond CE slot is ignored and kept untouched.
+                item['grandTargets']=[target(a.get('普通礼装')),None,target(a.get('冠位礼装'))]
             raw_normal=a['普通礼装']
             name,mlb=parse_equip_spec(raw_normal)
             manual_normal=is_manual_normal_equip(raw_normal)
@@ -87,9 +91,85 @@ def _ai_recover(record,batch_ref,batch_num,ctx,label):
     record(batch_ref,batch_num,'ai_recover_ok',{'label':label,'steps':res.steps,'remaining_runs':res.remaining_runs})
     return res
 
+def doctor(csv_path):
+    """Read-only environment, template, ADB, and BBC index report (never connects or clicks)."""
+    import importlib.util, os, platform
+    from maa_paths import ROOT, RESOURCES
+    lines = [
+        f'Python {platform.python_version()} ({sys.executable})',
+        f'ROOT {ROOT}',
+        f'RESOURCES {RESOURCES} (base={(RESOURCES/"base").is_dir()}, cn={(RESOURCES/"cn").is_dir()})',
+    ]
+    for mod in ('cv2', 'numpy', 'PIL'):
+        lines.append(f'依赖 {mod}: {"可用" if importlib.util.find_spec(mod) else "缺失"}')
+    exe_bin = Path(sys.executable).resolve().parent / 'Lib/site-packages/maa/bin'
+    rt_bin = BASE / 'runtime/python/Lib/site-packages/maa/bin'
+    maa_bin = exe_bin if exe_bin.is_dir() else rt_bin
+    lines.append(f'MaaFW bin: {maa_bin} ({maa_bin.is_dir()})')
+    bbc_home = Path(os.environ.get('BBC_HOME', r'E:\game\BBchannel'))
+    adb = (
+        find_adb_exe([BASE/'runtime/BBchannel/dist/BBchannel64/airtest/core/android/static/adb/windows/adb.exe'],
+                     root=ROOT, bbc_dir=BASE/'runtime/BBchannel')
+        or find_adb_exe(bbc_dir=bbc_home)
+    )
+    if adb:
+        try:
+            devices = list_authorized_local_devices(adb)
+            lines.append(f'ADB {adb} | 本地已授权设备: {devices or "无"}')
+        except Exception as exc:
+            lines.append(f'ADB {adb} | 查询失败: {exc}')
+    else:
+        lines.append('ADB 未找到')
+    batches = None
+    if csv_path and Path(csv_path).is_file():
+        batches = plan(Path(csv_path))
+        lines.append(f'CSV {csv_path} | 批次数: {len(batches)} | 总局数: {sum(b["count"] for b in batches)}')
+    try:
+        table = find_servant_info_table([BASE/'runtime/BBchannel', bbc_home])
+        lines.append(f'BBC 索引 {table}')
+        if batches:
+            by_sn = index_servants_by_sn(json.loads(table.read_text(encoding='utf-8-sig')))
+            front = {sid for b in batches for sid in b['ids'][:3] if sid}
+            missing = sorted(sid for sid in front if len(by_sn.get(str(int(sid)), ())) != 1)
+            lines.append(f'BBC 自有前排: {len(front)} 个 ID，无法唯一匹配 {len(missing)} 个 {missing or ""}'.rstrip())
+    except Exception as exc:
+        lines.append(f'BBC 索引: {exc}')
+    return '\n'.join(lines)
+
+def rehearse(batches, start_batch=1, through_batch=None, dream_budget=0, flex_third=False, count=None):
+    """Pure-memory segment rehearsal (never writes plans/, connects ADB, or opens BBC)."""
+    if through_batch is None:
+        through_batch = len(batches)
+    if not 1 <= start_batch <= through_batch <= len(batches):
+        raise ValueError('演练批次区间无效')
+    selected = batches[start_batch-1:through_batch]
+    if through_batch > start_batch and not all(compatible(selected[0], t, flex_third) for t in selected):
+        raise ValueError('演练区间内固定前排、冠位、助战或手动要求变化')
+    counts = [t['count'] if count is None else count for t in selected]
+    if any(not 1 <= n <= min(t['count'], 999) for t, n in zip(selected, counts)):
+        raise ValueError('演练批次数量越界')
+    segments = items.build_segments(selected, counts, dream_budget, allow_merge=(count is None), start_batch=start_batch)
+    summary = []
+    for seg in segments:
+        b = seg['batch']
+        grand_slots = [
+            i+1 for i, item in enumerate(b['team']['onFieldSvts'] + b['team']['backupSvts'])
+            if item.get('grandTargets') and any(item['grandTargets'])
+        ]
+        summary.append({
+            'batches': seg['batch_nums'],
+            'count': seg['count'],
+            'tea': items.tea_mode(b['tea']),
+            'bbc_grants': seg['bbc_grants'],
+            'post_feed': [f"{m['name']}(Lv.{m['level']})" for m in seg['post_feed']],
+            'grand_slots': grand_slots,
+            'manual': b['manual'],
+        })
+    return summary
+
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument('action',choices=['plan','check','inspect','form','run','teach','chain','dream','grand','reenter'])
+    p.add_argument('action',choices=['plan','check','doctor','rehearse','inspect','form','run','teach','chain','dream','grand','reenter'])
     p.add_argument('--blue-budget',type=int,default=0,help='本次重进共允许使用的青铜果实数，不含 BBC 批内补体')
     p.add_argument('--copper-budget',type=int,default=0,help='重进赤铜果实总数，每个 10 AP')
     p.add_argument('--route')
@@ -150,6 +230,15 @@ def main():
                 print(json.dumps([datetime.datetime.now().isoformat(),event,left]),file=f)
         route.advance(refs,refill.Budget(amount,kind=fruit),log_refill,start='quest',sell_unlocked=args.sell_unlocked)
         return
+    if args.action=='doctor':
+        print(doctor(args.csv))
+        return
+    if args.action=='rehearse':
+        batches=plan(args.csv)
+        result=rehearse(batches,args.batch or 1,args.through or len(batches),args.dream_budget,args.flex_third,args.count)
+        for seg in result:
+            print(seg)
+        return
     batches=plan(args.csv)
     directory=BASE/'plans'/hashlib.sha256(json.dumps(batches,ensure_ascii=False).encode()).hexdigest()[:12]
     directory.mkdir(parents=True,exist_ok=True)
@@ -158,7 +247,7 @@ def main():
         if args.action=='plan': print(i,b['start'],b['end'],b['count'],*b['names'],'茶壶',items.tea_mode(b['tea']),'等级',b['levels'])
     print(directory,flush=True)
     if args.action=='plan': return
-    bridge=[str(MAA/'python/python.exe'),'-B','-X','utf8',str(BASE/'maa_bridge.py')]
+    bridge=[sys.executable,'-B','-X','utf8',str(BASE/'maa_bridge.py')]
     if args.action=='check':
         subprocess.run(bridge+['check',str(directory)],cwd=BASE,check=True,timeout=180)
         return
@@ -169,8 +258,11 @@ def main():
     import observer as o
     if args.action=='inspect':
         import io
+        from bbc_shared.cn_profile import identify_pil
+        raw=o.frame()
+        print('页面识别',identify_pil(raw),flush=True)
         buf=io.BytesIO()
-        o.frame().save(buf,format='PNG')
+        raw.save(buf,format='PNG')
         subprocess.run(bridge+['inspect',str(directory/f'{args.batch:03}.json')],input=buf.getvalue(),cwd=BASE,check=True,timeout=90)
         return
     import bbc

@@ -5,6 +5,10 @@ from dataclasses import dataclass
 import time
 from PIL import Image, ImageChops, ImageStat
 import observer as o
+import _shared
+
+_shared.ensure()
+from bbc_shared.viewport import BlankFrame, infer_viewport_pil, normalize_pil
 
 ROOT=Path(__file__).parent/'refill_ui'
 POSITIONS=dict(header=(534,34),blue=(319,297),copper=(319,444),fruit=(318,116),quantity=(489,353),
@@ -16,8 +20,10 @@ def template(key):
         return img.convert('RGB')
 
 def seen(im,*keys):
-    if abs(im.width/im.height-16/9)>.01: return False
-    im=im.convert('RGB').resize((1280,720))
+    try:
+        im=normalize_pil(im,(1280,720))[0]
+    except (BlankFrame,ValueError):
+        return False
     for key in keys:
         if key=='copper_confirm':
             import cv2,numpy as np
@@ -50,7 +56,8 @@ def checked(*keys):
 
 def act(frame,x,y):
     guard()
-    o.adb(f'shell:input tap {round(x*frame.width/1280)} {round(y*frame.height/720)}')
+    px,py=infer_viewport_pil(frame).map_point(x,y,1280,720)
+    o.adb(f'shell:input tap {px} {py}')
     time.sleep(1.1)
 
 @dataclass
@@ -66,7 +73,10 @@ class Budget:
         im=checked('header')
         if not seen(im,self.kind):
             guard()
-            o.adb(f'shell:input swipe {im.width//2} {round(im.height*.71)} {im.width//2} {round(im.height*.21)} 520')
+            vp=infer_viewport_pil(im)
+            sx,sy1=vp.map_point(640,round(720*.71),1280,720)
+            _,sy2=vp.map_point(640,round(720*.21),1280,720)
+            o.adb(f'shell:input swipe {sx} {sy1} {sx} {sy2} 520')
             time.sleep(1.2)
         checked('header',self.kind)
         act(checked('header',self.kind),374,350 if self.kind=='blue' else 497)

@@ -2,7 +2,7 @@
 
 | 目录 | 维护范围 |
 | --- | --- |
-| bbc_shared | 两个入口共用的纯 Python 基础模块（路径/原子写入、本机 ADB、CSV 解析、BBC 策略校验与单页同步）及满仓双模板 |
+| bbc_shared | 两个入口共用的纯 Python 基础模块（路径/原子写入、本机 ADB、CSV 解析、BBC 策略校验与单页同步）、视口裁边/纯色帧检测（`viewport`）、国服 UI 数值签名（`cn_profile`）及满仓双模板 |
 | BBC-Watch | 命令行、Win32、轮换、值守、实测记录和独立测试 |
 | BBC-Watch-Lite | 桌面面板、TCP 客户端、调度、取样和独立测试 |
 | distribution | 共享模块与双入口离线检查及工具包导出 |

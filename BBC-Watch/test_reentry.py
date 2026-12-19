@@ -100,3 +100,41 @@ class ReentryTests(unittest.TestCase):
         b.put.assert_called_once_with(1,'1')
         self.assertEqual(b.click.call_args_list[0].args[1],388)
         with self.assertRaises(RuntimeError): items.set_fire(b,batch,[1,0,0,0,0,0])
+
+    def test_bordered_frame_and_blank_backoff(self):
+        # Bordered 1600x720 image with 160px black bars on left/right and textured game area.
+        import numpy as np
+        rng=np.random.default_rng(11)
+        game=Image.fromarray(rng.integers(40,200,(720,1280,3),dtype=np.uint8))
+        game.paste(refill.template('header'),refill.POSITIONS['header'])
+        bordered=Image.new('RGB',(1600,720),(0,0,0))
+        bordered.paste(game,(160,0))
+        self.assertTrue(refill.seen(bordered,'header'))
+        refill.act(bordered,100,200)
+        self.assertEqual(self.adb.call_args.args[0],'shell:input tap 260 200')
+        # BlankFrame retry in route.advance
+        refs={}
+        for index,(step,(boxes,_)) in enumerate(route.STEPS.items()):
+            im=Image.new('RGB',(932,524))
+            for box in boxes: im.paste((50+index*35,100,130),box)
+            refs[step]=[im.crop(box) for box in boxes]
+        quest_im=Image.new('RGB',(932,524))
+        for box in route.STEPS['quest'][0]: quest_im.paste((50+2*35,100,130),box)
+        blank=Image.new('RGB',(1280,720),(0,0,0))
+        refs['confirm']=[]
+        support_im=Image.new('RGB',(932,524))
+        for box in route.STEPS['support'][0]: support_im.paste((50+4*35,100,130),box)
+        self.frame.side_effect=[blank,quest_im,quest_im,support_im,support_im,support_im,support_im,support_im]
+        with patch.object(route,'formation',return_value=True), patch.object(route.time,'sleep'):
+            route.advance(refs,start='quest')
+        self.assertGreaterEqual(self.adb.call_count,2)
+
+    def test_doctor_and_rehearse_offline(self):
+        import rotation
+        batches=rotation.plan(rotation.BASE/'data/example.csv')
+        plan_out=rotation.rehearse(batches,1,2)
+        self.assertEqual(len(plan_out),2)
+        self.assertEqual(plan_out[0]['grand_slots'],[1])
+        report=rotation.doctor(rotation.BASE/'data/example.csv')
+        self.assertIn('Python',report)
+        self.assertIn('RESOURCES',report)

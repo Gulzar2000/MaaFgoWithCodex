@@ -2,9 +2,8 @@
 setlocal
 cd /d "%~dp0"
 chcp 65001 >nul
-set "PY=%~dp0runtime\python\python.exe"
-if not exist "%PY%" (
-  echo Codex Python runtime missing.
+call "%~dp0_python.cmd"
+if errorlevel 1 (
   pause
   exit /b 2
 )

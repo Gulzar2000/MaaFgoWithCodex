@@ -1,5 +1,7 @@
 @echo off
 setlocal
 chcp 65001 >nul
-"%~dp0runtime\python\python.exe" -X utf8 "%~dp0rotation.py" %*
+call "%~dp0_python.cmd"
+if errorlevel 1 exit /b %errorlevel%
+"%PY%" -X utf8 "%~dp0rotation.py" %*
 exit /b %errorlevel%

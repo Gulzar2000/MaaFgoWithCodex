@@ -126,3 +126,17 @@ class BurnTests(unittest.TestCase):
             result = recovery.RecoveryRunner(ctx,adapter=adapter,client=client,log_root=Path(d)).run()
             self.assertEqual(result.status,'inventory')
             self.assertEqual(adapter.calls,[])
+
+    def test_bordered_overflow_and_blank_wait(self):
+        import numpy as np
+        rng=np.random.default_rng(17)
+        base=Image.fromarray(rng.integers(40,200,(720,1280,3),dtype=np.uint8))
+        for key in ('full','enter'):
+            base.paste(burn.template(key),burn.BOX[key])
+        bordered=Image.new('RGB',(1600,720),(0,0,0))
+        bordered.paste(base,(160,0))
+        self.assertTrue(burn.overflow(bordered))
+        blank=Image.new('RGB',(1280,720),(0,0,0))
+        with patch.object(burn.o,'frame',side_effect=[blank,base]), patch('time.sleep'):
+            im=burn.wait('full','enter',seconds=5)
+            self.assertEqual(im.size,(1280,720))

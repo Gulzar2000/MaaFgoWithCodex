@@ -16,6 +16,7 @@ from bbc_shared.paths import (
     read_json,
     write_json,
 )
+from bbc_shared.viewport import valid_xy
 
 VERSION = "0.1.5"
 FROZEN = bool(getattr(sys, "frozen", False))
@@ -44,9 +45,6 @@ def defaults():
                 csv="", chaldea="", latest=False, teams={}, segments={}, apple="keep", start_segment=1,
                 entry=None, grand={}, dreamfire=False, ember="pause", storage="pause",
                 return_steps=0, third="auto", team_modes={}, stars=[], max_pages=35, max_minutes=180, direct_edit=False, desktop_alerts=True)
-
-def valid_xy(xy):
-    return isinstance(xy,(list,tuple)) and len(xy)==2 and all(type(n) in (float,int) and 0<=n<=1 for n in xy)
 
 def validate(raw):
     c=defaults()

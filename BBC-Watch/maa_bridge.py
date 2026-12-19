@@ -9,7 +9,8 @@ from maa_paths import ROOT as p, RESOURCES
 from items import tea_mode
 import dream_fire
 sys.path[:0]=[str(p/'agent'),str(p/'agent/custom')]
-binary=base/'runtime/python/Lib/site-packages/maa/bin'
+exe_binary=Path(sys.executable).resolve().parent/'Lib/site-packages/maa/bin'
+binary=exe_binary if exe_binary.is_dir() else base/'runtime/python/Lib/site-packages/maa/bin'
 os.environ['MAAFW_BINARY_PATH']=str(binary)
 from maa.resource import Resource
 from maa.library import Library
@@ -56,6 +57,8 @@ def prepare(path):
     a.grands={}
     for i,item in enumerate(data['team']['onFieldSvts']+data['team']['backupSvts']):
         targets=item.get('grandTargets')
+        if isinstance(targets,list) and len(targets)==3:
+            targets=[targets[0],None,targets[2]]
         if targets and any(targets):
             if len(targets)!=3 or not a.expected[i]['grand_svt'] or a.expected[i]['kind']!='LOCAL':
                 raise ValueError('冠位槽无效')
@@ -101,7 +104,12 @@ def main():
         print([(e['kind'],e['svt_id']) for e in a._detect_slots()])
         return
     default_adb=base/'runtime/BBchannel/dist/BBchannel64/airtest/core/android/static/adb/windows/adb.exe'
-    adb_path=find_adb_exe([default_adb],bbc_dir=base/'runtime/BBchannel') or default_adb
+    bbc_home=Path(os.environ.get('BBC_HOME',r'E:\game\BBchannel'))
+    adb_path=(
+        find_adb_exe([default_adb],root=p,bbc_dir=base/'runtime/BBchannel')
+        or find_adb_exe(bbc_dir=bbc_home)
+        or default_adb
+    )
     serial=sys.argv[3]
     matched=next((d for d in Toolkit.find_adb_devices() if d.address==serial),None)
     if matched is None:

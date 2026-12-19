@@ -1,6 +1,7 @@
 """Windows BBC 3.95 and local ADB observations. Never restart the ADB server."""
 import ctypes as c
 from ctypes import wintypes as w
+from functools import lru_cache
 import io, os, socket, re
 from pathlib import Path
 from PIL import Image, ImageGrab, ImageChops, ImageStat
@@ -85,16 +86,38 @@ def observe():
     if u.IsHungAppWindow(h): return 'hung','',h
     return 'alive','',h
 
+def bbc_asset_root():
+    if (ROOT / 'assets').is_dir():
+        return ROOT
+    original_root = ORIGINAL.parents[2]
+    if (original_root / 'assets').is_dir():
+        return original_root
+    sibling = Path(__file__).resolve().parent.parent / 'BBchannel'
+    if (sibling / 'assets').is_dir():
+        return sibling
+    return ROOT
+
+@lru_cache(maxsize=4)
+def _button_template(root, key):
+    with Image.open(root / f'assets/UIimage/{key}.png') as src:
+        return src.convert('RGB').resize((100, 100)).crop((27, 36, 73, 64))
+
+@lru_cache(maxsize=4)
+def _reconnect_template(root, width):
+    with Image.open(root / 'assets/battle/CH/reconnect.png') as src:
+        scale = width / 1920
+        return np.asarray(src.convert('L').resize(tuple(round(v * scale) for v in src.size)), dtype=np.float32)
+
 def button(h):
     if not h or u.IsIconic(h): return 'unknown',{}
     im = ImageGrab.grab(window=h).convert('RGB')
     if abs(im.width/im.height-800/580)>.04: return 'unknown',{}
     # BBC fixed-size layout, coordinates relative to client area.
     im = im.resize((800,580))
+    asset_root = bbc_asset_root()
     scores = {}
     for key in ('start','stop'):
-        with Image.open(ROOT / f'assets/UIimage/{key}.png') as src:
-            tpl = src.convert('RGB').resize((100,100)).crop((27,36,73,64))
+        tpl = _button_template(asset_root, key)
         scores[key] = round(min(sum(ImageStat.Stat(ImageChops.difference(tpl,
             im.crop((x,y,x+46,y+28)))).mean)/3
             for x in range(360,369) for y in range(497,506)),2)
@@ -132,9 +155,7 @@ def screen():
 def retry_target(im):
     """Only accept one close match to the bundled Chinese 重试 label."""
     gray=np.asarray(im.convert('L'),dtype=np.float32)
-    with Image.open(ROOT/'assets/battle/CH/reconnect.png') as src:
-        scale=im.width/1920
-        tpl=np.asarray(src.convert('L').resize(tuple(round(v*scale) for v in src.size)),dtype=np.float32)
+    tpl=_reconnect_template(bbc_asset_root(), im.width)
     h,wid=tpl.shape
     if h<15 or wid<30: return None
     y0,y1=int(im.height*.40),int(im.height*.85)

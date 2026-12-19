@@ -39,7 +39,7 @@ Copy-Item .\bbcdll\_ctypes.pyd -Destination $dest -ErrorAction Stop
 
 ## 来源和边界
 
-与 `BBC-Watch` 共用的路径查找、原子写入、本机 ADB 校验、CSV 解析、BBC 策略校验/单页同步（含一人队与被动第三位）以及两张满仓双模板已统一收归 `../bbc_shared/`（独立 EXE 与 PyInstaller 打包脚本会一并内嵌所需模块与模板）。桌面端仍使用自己的 TCP 调度、进度记录和页面识别，没有打包原版命令行或批量变还逻辑。识别使用本机 MaaFgo 的目录、图库及适配的函数，仓库参考 [MaaFgo](https://github.com/xlxyvergil/MaaFgo)。外部组件说明见 native/NOTICE.txt。保留原来源署名，公开分发前请核对所有相关授权。此包不包含个人账号、游戏完整图库或 BBC 程序。
+与 `BBC-Watch` 共用的路径查找、原子写入、本机 ADB 校验、CSV 解析、BBC 策略校验/单页同步（含一人队与被动第三位）、视口裁边/纯色帧检测（`viewport.py`）、国服 UI 数值签名（`cn_profile.py` 与 `cn_signatures.json`）以及两张满仓双模板已统一收归 `../bbc_shared/`（独立 EXE 与 PyInstaller 打包脚本会一并内嵌所需模块与模板）。桌面端仍使用自己的 TCP 调度、进度记录和页面识别，没有打包原版命令行或批量变还逻辑。识别使用本机 MaaFgo 的目录、图库及适配的函数，仓库参考 [MaaFgo](https://github.com/xlxyvergil/MaaFgo)。外部组件说明见 native/NOTICE.txt。保留原来源署名，公开分发前请核对所有相关授权。此包不包含个人账号、游戏完整图库或 BBC 程序。
 
 ## 性能及验证
 

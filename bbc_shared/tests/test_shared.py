@@ -14,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from bbc_shared import adb_util, bbc_profile, overflow, paths, planner
+from bbc_shared import adb_util, bbc_profile, cn_profile, overflow, paths, planner, viewport
 
 
 class PathsTests(unittest.TestCase):
@@ -250,10 +250,11 @@ class OverflowTests(unittest.TestCase):
             code = (
                 "import sys; "
                 f"sys.path.insert(0, {str(out)!r}); "
-                "import bbc_shared.paths, bbc_shared.planner, bbc_shared.bbc_profile, bbc_shared.overflow; "
+                "import bbc_shared.paths, bbc_shared.planner, bbc_shared.bbc_profile, bbc_shared.overflow, bbc_shared.viewport, bbc_shared.cn_profile; "
                 "a = bbc_shared.overflow.overflow_template_bytes('full'); "
                 "b = bbc_shared.overflow.overflow_template_bytes('enter'); "
-                "assert a.startswith(b'\\x89PNG') and b.startswith(b'\\x89PNG'), 'bad png'"
+                "assert a.startswith(b'\\x89PNG') and b.startswith(b'\\x89PNG'), 'bad png'; "
+                "assert 'title' in bbc_shared.cn_profile.data(), 'missing cn signatures'"
             )
             proc = subprocess.run(
                 [sys.executable, "-I", "-B", "-X", "utf8", "-c", code],
@@ -262,6 +263,52 @@ class OverflowTests(unittest.TestCase):
                 text=True,
             )
             self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
+
+
+class ViewportTests(unittest.TestCase):
+    def test_passthrough_and_border_crop_bgr_and_pil(self):
+        import numpy as np
+        from PIL import Image
+
+        rng = np.random.default_rng(7)
+        game = rng.integers(50, 220, (720, 1280, 3), dtype=np.uint8)
+        self.assertEqual(viewport.infer_viewport(game), viewport.Viewport(0, 0, 1280, 720))
+        self.assertEqual(viewport.infer_viewport_pil(Image.fromarray(game)), viewport.Viewport(0, 0, 1280, 720))
+
+        for bar_bgr in ((0, 0, 0), (140, 40, 20)):
+            canvas = np.full((720, 1600, 3), bar_bgr, dtype=np.uint8)
+            canvas[:, 160:1440] = game
+            vp_bgr = viewport.infer_viewport(canvas)
+            self.assertEqual(vp_bgr, viewport.Viewport(160, 0, 1280, 720))
+            pil_rgb = Image.fromarray(canvas[:, :, ::-1])
+            vp_pil = viewport.infer_viewport_pil(pil_rgb)
+            self.assertEqual(vp_pil, viewport.Viewport(160, 0, 1280, 720))
+            self.assertEqual(vp_pil.map_point(100, 200, 1280, 720), (260, 200))
+            self.assertEqual(vp_pil.crop_pil(pil_rgb, (1280, 720)).size, (1280, 720))
+
+    def test_blank_frame_detection(self):
+        from PIL import Image
+
+        blank = Image.new("RGB", (1280, 720), (20, 20, 20))
+        self.assertTrue(viewport.is_blank_pil(blank))
+        with self.assertRaises(viewport.BlankFrame):
+            viewport.infer_viewport_pil(blank)
+
+
+class CnProfileTests(unittest.TestCase):
+    def test_signatures_and_blank_frame(self):
+        import numpy as np
+        from PIL import Image
+
+        sig = cn_profile.data()
+        for key in ("title", "left", "middle", "right", "apply", "team", "edit", "support_heading"):
+            self.assertIn(key, sig)
+        blank_pil = Image.new("RGB", (1280, 720), (0, 0, 0))
+        self.assertEqual(cn_profile.identify_pil(blank_pil), "切页/纯色过渡帧")
+        blank_bgr = np.zeros((720, 1280, 3), dtype=np.uint8)
+        self.assertFalse(cn_profile.is_grand(blank_bgr))
+        self.assertFalse(cn_profile.is_confirm(blank_bgr))
+        self.assertFalse(cn_profile.is_support(blank_bgr))
 
 
 if __name__ == "__main__":
