@@ -103,6 +103,14 @@ def set_fire(bbc,batch,values):
     if support not in (0,1) or values[support]: raise RuntimeError('仅支持第一或第二位助战且助战额度必须为零')
     s,_,h=bbc.state()
     if s!='idle': raise RuntimeError('BBC 未空闲')
+    if isinstance(h,str) and h.startswith('tcp://'):
+        if not any(values):
+            print('BBC TCP 模式跳过梦火面板改写（本段梦火上限全为 0，请确认 BBC 梦火上限已清零）',flush=True)
+            return
+        win_h=bbc.win_handle() if hasattr(bbc,'win_handle') else None
+        if not win_h:
+            raise RuntimeError('BBC TCP 接口暂不支持直接设置段中梦火上限，请保持 BBC 窗口可见并展开梦火面板，或将 --dream-budget 设为 0')
+        h=win_h
     bbc.focus(h,'idle')
     im=bbc.o.ImageGrab.grab(window=h).convert('RGB').resize((800,580))
     # 3.95 expanded settings panel. Never click arrows or checkboxes.

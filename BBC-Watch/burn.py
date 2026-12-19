@@ -177,11 +177,13 @@ def clean(h, record):
 def resume(h, refs, budget, record, limit=None, verify=None):
     import bbc, route
     state, _, current = bbc.state()
-    if not h or current != h or state not in ('running', 'halt') or not overflow(o.frame()):
+    is_tcp = isinstance(h, str) and h.startswith('tcp://')
+    allowed_states = ('running', 'halt', 'idle') if is_tcp else ('running', 'halt')
+    if not h or current != h or state not in allowed_states or not overflow(o.frame()):
         raise BurnError('满仓或 BBC 状态已改变')
     if state == 'running':
         bbc.execute('stop')
-    if not bbc.dismiss_stop_dialog():
+    if state != 'idle' and not bbc.dismiss_stop_dialog():
         raise BurnError('未确认 BBC 已停')
     remaining = bbc.read_remaining_count()
     if not remaining or (limit is not None and remaining >= limit):

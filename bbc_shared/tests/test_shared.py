@@ -14,7 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from bbc_shared import adb_util, bbc_profile, cn_profile, overflow, paths, planner, viewport
+from bbc_shared import adb_util, bbc_profile, bbc_tcp, cn_profile, overflow, paths, planner, viewport
 
 
 class PathsTests(unittest.TestCase):
@@ -250,7 +250,7 @@ class OverflowTests(unittest.TestCase):
             code = (
                 "import sys; "
                 f"sys.path.insert(0, {str(out)!r}); "
-                "import bbc_shared.paths, bbc_shared.planner, bbc_shared.bbc_profile, bbc_shared.overflow, bbc_shared.viewport, bbc_shared.cn_profile; "
+                "import bbc_shared.paths, bbc_shared.planner, bbc_shared.bbc_profile, bbc_shared.bbc_tcp, bbc_shared.overflow, bbc_shared.viewport, bbc_shared.cn_profile; "
                 "a = bbc_shared.overflow.overflow_template_bytes('full'); "
                 "b = bbc_shared.overflow.overflow_template_bytes('enter'); "
                 "assert a.startswith(b'\\x89PNG') and b.startswith(b'\\x89PNG'), 'bad png'; "
@@ -309,6 +309,76 @@ class CnProfileTests(unittest.TestCase):
         self.assertFalse(cn_profile.is_grand(blank_bgr))
         self.assertFalse(cn_profile.is_confirm(blank_bgr))
         self.assertFalse(cn_profile.is_support(blank_bgr))
+
+
+class BbcTcpTests(unittest.TestCase):
+    def test_request_framing_error_and_eof(self):
+        import socket
+        import struct
+        import threading
+
+        with socket.socket() as srv:
+            srv.bind(("127.0.0.1", 0))
+            srv.listen()
+            host, port = srv.getsockname()
+
+            def serve(payload_bytes, fragmented=False):
+                with srv.accept()[0] as conn:
+                    f = conn.makefile("rb")
+                    sz = struct.unpack(">I", f.read(4))[0]
+                    _ = json.loads(f.read(sz))
+                    if fragmented:
+                        for b in struct.pack(">I", len(payload_bytes)) + payload_bytes:
+                            conn.sendall(bytes([b]))
+                    else:
+                        conn.sendall(payload_bytes)
+
+            ok = json.dumps({"success": True, "ready": True}).encode("utf-8")
+            t = threading.Thread(target=serve, args=(ok, True), daemon=True)
+            t.start()
+            self.assertTrue(bbc_tcp.request(host, port, "get_status")["ready"])
+            t.join(2)
+
+            bad = json.dumps({"success": False, "error": "boom"}).encode("utf-8")
+            t = threading.Thread(target=serve, args=(bad, True), daemon=True)
+            t.start()
+            with self.assertRaises(bbc_tcp.BBCError):
+                bbc_tcp.request(host, port, "get_status")
+            t.join(2)
+
+            t = threading.Thread(target=serve, args=(b"\x00\x00", False), daemon=True)
+            t.start()
+            with self.assertRaises(bbc_tcp.BBCError):
+                bbc_tcp.request(host, port, "get_status")
+            t.join(2)
+
+    def test_probe_closed(self):
+        import socket
+
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+        self.assertIsNone(bbc_tcp.probe("127.0.0.1", port, timeout=0.2))
+
+    def test_classify_popups_priority(self):
+        disclaimer = {"id": "1", "title": "免责声明！", "message": "xxx", "type": "showinfo"}
+        ok_stop = {"id": "2", "title": "脚本停止！", "message": "页面0任务结束！\n已完成设定次数刷本任务！", "type": "showwarning"}
+        ok_script = {"id": "3", "title": "脚本停止！", "message": "页面0任务结束！\n已完成设定次数脚本任务！", "type": "showinfo"}
+        bad_stop = {"id": "4", "title": "脚本停止！", "message": "疑似游戏已闪退", "type": "showwarning"}
+        disc = {"id": "5", "title": "脚本停止！", "message": "页面0未连接游戏设备，请先连接！", "type": "showwarning"}
+        ask = {"id": "6", "title": "确认", "message": "是否继续？", "type": "askyesno"}
+        other = {"id": "7", "title": "提示", "message": "未知弹窗", "type": "showinfo"}
+        cfg_err = {"id": "8", "title": "队伍配置错误！", "message": "空位", "type": "showwarning"}
+
+        self.assertEqual(bbc_tcp.classify_popups([]), ("", ""))
+        self.assertEqual(bbc_tcp.classify_popups([disclaimer]), ("", ""))
+        self.assertEqual(bbc_tcp.classify_popups([disclaimer, ok_stop])[0], "complete")
+        self.assertEqual(bbc_tcp.classify_popups([ok_script])[0], "complete")
+        self.assertEqual(bbc_tcp.classify_popups([bad_stop])[0], "halt")
+        self.assertEqual(bbc_tcp.classify_popups([cfg_err])[0], "halt")
+        self.assertEqual(bbc_tcp.classify_popups([disc, bad_stop])[0], "disconnected")
+        self.assertEqual(bbc_tcp.classify_popups([ask, disc, ok_stop])[0], "dialog")
+        self.assertEqual(bbc_tcp.classify_popups([other])[0], "dialog")
 
 
 if __name__ == "__main__":

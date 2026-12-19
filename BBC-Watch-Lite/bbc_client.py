@@ -1,37 +1,15 @@
 """MaaFgo v2.0.52 的 BBChannel TCP 客户端。无无条件重试的写操作。"""
 from __future__ import annotations
 from dataclasses import dataclass
-import json, re, socket, struct, subprocess, time
+import json, re, subprocess, time
 from pathlib import Path
 from adb_viewport import endpoint
 import _shared
 
 _shared.ensure()
 from bbc_shared.bbc_profile import is_bbc_complete_message, validate_bbc_team_dict
+from bbc_shared.bbc_tcp import BBCError, read_exact, request
 from bbc_shared.paths import find_bbc_exe
-
-class BBCError(RuntimeError): pass
-
-def read_exact(s,n):
-    chunks=bytearray()
-    while len(chunks)<n:
-        data=s.recv(n-len(chunks))
-        if not data: raise BBCError("BBC 在回包时断开，不能确定上条命令是否已执行。")
-        chunks.extend(data)
-    return bytes(chunks)
-
-def request(host,port,cmd,args=None,timeout=6):
-    wire=json.dumps({"cmd":cmd,"args":args or {}},ensure_ascii=False,allow_nan=False).encode()
-    if not 0<len(wire)<=65535: raise BBCError("BBC 请求长度越界。")
-    with socket.create_connection((host,port),timeout=timeout) as s:
-        s.sendall(struct.pack(">I",len(wire))+wire)
-        size=struct.unpack(">I",read_exact(s,4))[0]
-        if not 0<size<=4_194_304: raise BBCError("响应长度异常。请检查 BBC 端口。")
-        response=json.loads(read_exact(s,size).decode("utf-8"))
-    if not isinstance(response,dict) or response.get("success") is not True:
-        reason=response.get("error","未返回成功标记") if isinstance(response,dict) else "响应格式有误"
-        raise BBCError(f"BBC {cmd} 失败。{reason}")
-    return response
 
 def bbc_path(c):
     return find_bbc_exe(bbc_dir=c["bbc_dir"], bbc_exe=c["bbc_exe"])

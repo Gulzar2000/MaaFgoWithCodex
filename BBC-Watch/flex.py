@@ -3,6 +3,7 @@ import ctypes as c
 import hashlib
 import json
 import time
+from pathlib import Path
 import _shared
 
 _shared.ensure()
@@ -13,12 +14,18 @@ from bbc_shared.bbc_profile import (
     resolve_passive_third,
     validate_passive_third,
 )
+from bbc_shared.paths import find_servant_info_table
 from bbc_shared.planner import is_manual_normal_equip
 
 BUILD = '9ae07a667eb3705a5775bef56c50f9d476aeb5ea5d856022d787d5ff7b20f102'
 THIRD = THIRD_SLOT_KEY
+_CONN_KEYS = ('connectMode', 'snapshotDevice', 'operateDevice')
 validate = validate_passive_third
 read_page = read_single_page
+
+
+def _strip_conn(page):
+    return {k: v for k, v in page.items() if k not in _CONN_KEYS}
 
 
 def profiles(page, servants, batches):
@@ -80,6 +87,23 @@ class Sync:
         if state!='idle':
             raise RuntimeError('需要 BBC 空闲')
         o = bbc.o
+        self.tcp = isinstance(self.h, str) and self.h.startswith('tcp://')
+        if self.tcp:
+            cfg = bbc.tcp_call('get_config').get('config')
+            if not isinstance(cfg, dict):
+                raise RuntimeError('BBC TCP get_config 返回异常')
+            table = find_servant_info_table([
+                o.ROOT,
+                o.ORIGINAL.parents[2],
+                Path(__file__).resolve().parents[1] / 'BBchannel',
+            ])
+            self.settings = None
+            self.servants = json.loads(table.read_text(encoding='utf-8-sig'))
+            self.original = self.current = cfg
+            self.directory = directory/'profiles'/str(time.time_ns())
+            self.directory.mkdir(parents=True)
+            self.write('original', self.original)
+            return
         exe = o.executable(o.pid(self.h))
         if exe not in (o.EXE,o.ORIGINAL) or hashlib.sha256(exe.read_bytes()).hexdigest()!=BUILD:
             raise RuntimeError('自由第三位仅验证过 BBC 3.95.20261122 64 位')
@@ -97,6 +121,34 @@ class Sync:
         return path
 
     def apply(self, label, page):
+        if self.tcp:
+            saved = self.bbc.tcp_call('get_config').get('config')
+            if not isinstance(saved, dict):
+                raise RuntimeError('BBC TCP get_config 返回异常')
+            used = list(self.current.get('usedServant', []))
+            used.extend(i for i in range(3) if i not in used)
+            saved_cmp = _strip_conn(saved)
+            cur_cmp = _strip_conn(self.current)
+            if saved_cmp!=cur_cmp and saved_cmp!=dict(cur_cmp, usedServant=used):
+                raise RuntimeError('BBC 配置中途变化，停止导入')
+            st, _, h = self.bbc.state()
+            if st!='idle' or h!=self.h:
+                raise RuntimeError('BBC 窗口变化或未空闲')
+            if _strip_conn(page)==cur_cmp:
+                return
+            path = self.write(label, page)
+            self.bbc.tcp_call('load_config', filename=str(path.resolve()))
+            verify = self.bbc.tcp_call('get_config').get('config')
+            if (not isinstance(verify, dict)
+                    or verify.get(THIRD)!=page[THIRD]
+                    or _strip_conn(verify)!=_strip_conn(page)):
+                raise RuntimeError(f'BBC 策略回读不一致，停止启动。备份目录 {self.directory}')
+            st, _, h = self.bbc.state()
+            if st!='idle' or h!=self.h:
+                raise RuntimeError('BBC 配置载入后未处于空闲')
+            self.current = verify
+            print('BBC 已回读第三位', page[THIRD], flush=True)
+            return
         saved = read_page(self.settings)
         # Battle.__init__ appends absent front slots to the shallow-copied list.
         used = list(self.current.get('usedServant', []))

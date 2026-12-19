@@ -134,6 +134,20 @@ def doctor(csv_path):
             lines.append(f'BBC 自有前排: {len(front)} 个 ID，无法唯一匹配 {len(missing)} 个 {missing or ""}'.rstrip())
     except Exception as exc:
         lines.append(f'BBC 索引: {exc}')
+    try:
+        import bbc
+        from bbc_shared.bbc_tcp import probe as tcp_probe
+        host, port = bbc.tcp_endpoint()
+        info = tcp_probe(host, port)
+        if info is not None:
+            dev_avail = bool(info.get('device_available'))
+            run_times = (info.get('battle_settings') or {}).get('run_times')
+            serial = str((info.get('device_info') or {}).get('serialno', ''))
+            lines.append(f'BBC TCP {host}:{port}: 可用 (ready={bool(info.get("ready"))}, device_available={dev_avail}, run_times={run_times}, serial={serial})')
+        else:
+            lines.append(f'BBC TCP {host}:{port}: 未监听（将使用窗口模式，或先启动带 TCP 补丁的 BBC）')
+    except Exception as exc:
+        lines.append(f'BBC TCP: {exc}')
     return '\n'.join(lines)
 
 def rehearse(batches, start_batch=1, through_batch=None, dream_budget=0, flex_third=False, count=None):
@@ -191,7 +205,10 @@ def main():
     p.add_argument('--progress',type=int,default=600,help='AI 监控次数无变化阈值秒数')
     p.add_argument('--sell-unlocked',action='store_true',help='满仓时变还「从者」选项卡中所有未锁定且可选的卡牌，包括普通从者、芙芙和种火。请提前锁定需要保留的卡牌，变还不可撤销！')
     p.add_argument('--flex-third',action='store_true',help='chain 按 CSV 同步 BBC 第三位，仅限前两人操作的普通策略')
+    import bbc
+    bbc.add_transport_args(p)
     args=p.parse_args()
+    bbc.apply_transport_args(args)
     if args.flex_third and args.action!='chain': p.error('--flex-third 仅用于 chain')
     if args.sell_unlocked and args.action not in ('chain','reenter'): p.error('--sell-unlocked 限 chain/reenter')
     if args.sell_unlocked:
@@ -265,7 +282,6 @@ def main():
         raw.save(buf,format='PNG')
         subprocess.run(bridge+['inspect',str(directory/f'{args.batch:03}.json')],input=buf.getvalue(),cwd=BASE,check=True,timeout=90)
         return
-    import bbc
     from bbc import state,execute,lock
     mutex=lock()
     if args.action=='dream':
