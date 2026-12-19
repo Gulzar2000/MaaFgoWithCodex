@@ -93,12 +93,17 @@ class App:
                 except Exception as exc:self.log("系统提醒未能显示。"+str(exc))
 
     def route_work(self,c,job):
+        error=""
         try:
             route_job.run(c,job,self.cancel,self.log)
         except Exception as exc:
-            self.log(str(exc))
+            error=str(exc)
+            self.log(error)
         finally:
             self.busy=False
+        if error and c["desktop_alerts"] and not self.cancel.is_set():
+            try: self.system_dialog(error,"路线轮换暂停","warning")
+            except Exception as exc: self.log("系统提醒未能显示。"+str(exc))
 
     def archive_progress(self):
         if PROGRESS.exists():

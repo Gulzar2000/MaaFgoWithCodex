@@ -207,6 +207,9 @@ def main():
     p.add_argument('--level',type=int,help='指定当前满羁绊等级 10..14')
     p.add_argument('--name',type=str,help='干跑测试时覆盖目标从者名称')
     p.add_argument('--ai-recover',action='store_true',help='chain 模式启用 Codex 闭环恢复与续跑')
+    p.add_argument('--ai-full-access',action='store_true',help='仅本次恢复任务使用完全访问且不请求批准')
+    p.add_argument('--ai-budget',type=int,default=10,help='本次全部执行段共享的 Codex 任务上限')
+    p.add_argument('--quest',default='',help='完整关卡名称及难度，默认使用路线名')
     p.add_argument('--ai-model',type=str,default=None,help='指定 AI 恢复模型（默认 gpt-6.3-astra）')
     p.add_argument('--max-recoveries',type=int,default=3,help='每段允许的最大 AI 自动恢复次数')
     p.add_argument('--still',type=int,default=180,help='AI 监控静止阈值秒数')
@@ -322,7 +325,12 @@ def main():
         subprocess.run(cmd,cwd=BASE,check=True,timeout=300)
         return
     if args.action=='chain':
-        import route,datetime,refill
+        import route,datetime,refill,recovery
+        ai_budget=recovery.Budget(args.ai_budget)
+        target=args.quest.strip() or args.route
+        if args.ai_recover:
+            recovery.find_codex_exe()
+            print("Codex 恢复目标",target,"任务上限",args.ai_budget,"完全访问" if args.ai_full_access else "只读沙箱")
         budget=refill.Budget(amount,kind=fruit)
         print('跨批重进总预算',fruit_name,budget.remaining,'每次最多 1 个。BBC 批内补体另计。')
         if not args.route or not args.through or not args.batch<args.through<=len(batches):
@@ -390,7 +398,7 @@ def main():
                     if isinstance(exc,burn.BurnError) or not args.ai_recover: raise
                     import recovery
                     _ai_recover(record,prev_seg['batch_nums'],prev_seg['last_batch_num'],recovery.RecoveryContext(
-                        mode='chain',event='route_advance_failed',detail=str(exc)[:200],quest_hint=args.route,
+                        mode='chain',event='route_advance_failed',detail=str(exc)[:200],quest_hint=target,check=check_stop,budget=ai_budget,full_access=args.ai_full_access,
                         route_name=args.route,route_refs=refs,fruit_budget=budget,log_refill=log_refill,
                         expect_bbc_running=False,model=args.ai_model or recovery.DEFAULT_MODEL,bridge_cmd=bridge,
                     ),'route')
@@ -416,7 +424,7 @@ def main():
                 if not args.ai_recover: raise
                 import recovery
                 _ai_recover(record,batch_ref,first_num,recovery.RecoveryContext(
-                    mode='chain',event='form_failed',detail=str(exc)[:200],quest_hint=args.route,
+                    mode='chain',event='form_failed',detail=str(exc)[:200],quest_hint=target,check=check_stop,budget=ai_budget,full_access=args.ai_full_access,
                     route_name=args.route,route_refs=refs,batch_path=path,fruit_budget=budget,
                     log_refill=seg_log_refill,expect_bbc_running=False,
                     model=args.ai_model or recovery.DEFAULT_MODEL,bridge_cmd=bridge,
@@ -430,13 +438,23 @@ def main():
             else:
                 import recovery
                 recoveries=0
-                remaining=seg['count']
+                remaining=launch_count=seg['count']
+                local_retries=0
+                def observe_count(value):
+                    nonlocal remaining
+                    if value is None: return
+                    if not 0<=value<=remaining:
+                        raise RuntimeError("BBC 次数与已观察到的剩余次数冲突，请核对")
+                    if value!=remaining:
+                        remaining=value
+                        record(batch_ref,first_num,"remaining",{"remaining":value})
+                original_handle=state()[2]
                 if execute('start',remaining,43200)!=0:
                     if not args.ai_recover: raise RuntimeError('BBC 启动失败')
                     recoveries+=1
                     res=_ai_recover(record,batch_ref,first_num,recovery.RecoveryContext(
-                        mode='chain',event='start_failed',detail='BBC start failed',quest_hint=args.route,
-                        remaining_runs=remaining,route_name=args.route,route_refs=refs,batch_path=path,
+                        mode='chain',event='start_failed',detail='BBC start failed',quest_hint=target,check=check_stop,budget=ai_budget,full_access=args.ai_full_access,
+                        remaining_runs=remaining,handle=original_handle,ceiling=remaining,route_name=args.route,route_refs=refs,batch_path=path,
                         batch_obj=seg['batch'],bbc_grants=seg['bbc_grants'],fruit_budget=budget,
                         log_refill=seg_log_refill,expect_bbc_running=True,
                         model=args.ai_model or recovery.DEFAULT_MODEL,bridge_cmd=bridge,
@@ -444,29 +462,43 @@ def main():
                     remaining=res.remaining_runs or remaining
                 while True:
                     _,_,cur_h=state()
-                    rc,event,body=bbc.wait_with_monitor(cur_h,43200,still_limit=args.still,progress_limit=args.progress,detect_full=args.sell_unlocked)
+                    if args.ai_recover and (not cur_h or cur_h!=original_handle):
+                        raise RuntimeError("BBC 实例变化，请人工核对")
+                    rc,event,body=bbc.wait_with_monitor(cur_h,43200,still_limit=args.still,progress_limit=args.progress,detect_full=args.sell_unlocked,on_count=observe_count if args.ai_recover else None)
                     if rc==0: break
                     check_stop()
+                    if remaining==0: raise RuntimeError('剩余为零但没有完成凭据，请人工核对')
                     if event=='inventory' and args.sell_unlocked:
                         import burn
                         def verify():
                             subprocess.run(bridge+['verify',str(path),o.SERIAL],cwd=BASE,check=True,timeout=120)
-                        remaining=burn.resume(cur_h,refs,budget,seg_log_refill,remaining,verify)
+                        remaining=launch_count=burn.resume(cur_h,refs,budget,seg_log_refill,min(launch_count,remaining+1),verify)
                         continue
                     if not args.ai_recover: raise RuntimeError(f'BBC 停止 {event}')
+                    if event in ("replaced","missing","ambiguous") or not cur_h:
+                        raise RuntimeError("BBC 实例丢失或已变化，暂停核对")
+                    if event=="stalled" and local_retries<2:
+                        import watch
+                        im=watch.capture()
+                        if im is not None and watch.guarded_retry(im,cur_h):
+                            local_retries+=1
+                            record(batch_ref,first_num,"network_retry",{"attempt":local_retries})
+                            continue
                     if recoveries>=args.max_recoveries:
                         record(batch_ref,first_num,'ai_recover_fail',{'event':event,'reason':'exceeded max_recoveries'})
                         raise RuntimeError(f'BBC 异常 {event} 且已达最大 AI 恢复次数')
                     recoveries+=1
-                    rem_guess=bbc.read_remaining_count(remaining)
+                    rem_guess=bbc.read_remaining_count(None)
                     res=_ai_recover(record,batch_ref,first_num,recovery.RecoveryContext(
-                        mode='chain',event=event,detail=(body or '')[:200],quest_hint=args.route,
-                        remaining_runs=rem_guess,route_name=args.route,route_refs=refs,batch_path=path,
+                        mode='chain',event=event,detail=(body or '')[:200],quest_hint=target,check=check_stop,budget=ai_budget,full_access=args.ai_full_access,
+                        remaining_runs=rem_guess,ceiling=remaining,handle=cur_h,route_name=args.route,route_refs=refs,batch_path=path,
                         batch_obj=seg['batch'],bbc_grants=seg['bbc_grants'],fruit_budget=budget,
                         log_refill=seg_log_refill,expect_bbc_running=True,
                         model=args.ai_model or recovery.DEFAULT_MODEL,bridge_cmd=bridge,
                     ),f'bbc_{event}')
-                    remaining=res.remaining_runs or rem_guess
+                    if res.remaining_runs is not None:
+                        observe_count(res.remaining_runs)
+                        launch_count=remaining
             record(batch_ref,seg['count'],'complete')
             return Step.NEXT
         dispatch(segments,1 if args.resume_loot else 0,run_segment,check_stop)

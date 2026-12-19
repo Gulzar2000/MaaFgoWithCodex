@@ -355,7 +355,7 @@ def wait(h, timeout):
     raise TimeoutError('等待超时，BBC 可能仍在运行，不要重复启动')
 
 
-def _tcp_wait_with_monitor(h, timeout, still_limit=180, progress_limit=600, detect_full=False):
+def _tcp_wait_with_monitor(h, timeout, still_limit=180, progress_limit=600, detect_full=False, on_count=None):
     from watch import Batch, capture
     batch = Batch()
     end = time.monotonic() + timeout
@@ -387,6 +387,7 @@ def _tcp_wait_with_monitor(h, timeout, still_limit=180, progress_limit=600, dete
                 return 2, 'halt', f'其他任务运行中 {task}'
             began = True
             halted_since = None
+            if on_count: on_count(counter)
             event = batch.observe('running', h, counter, now, progress_limit)
             im = None
             if now - last_adb >= _ADB_MONITOR_INTERVAL:
@@ -435,9 +436,9 @@ def _tcp_wait_with_monitor(h, timeout, still_limit=180, progress_limit=600, dete
     raise TimeoutError('等待超时，BBC 可能仍在运行，不要重复启动')
 
 
-def wait_with_monitor(h, timeout, still_limit=180, progress_limit=600, detect_full=False):
+def wait_with_monitor(h, timeout, still_limit=180, progress_limit=600, detect_full=False, on_count=None):
     if is_tcp_handle(h):
-        return _tcp_wait_with_monitor(h, timeout, still_limit=still_limit, progress_limit=progress_limit, detect_full=detect_full)
+        return _tcp_wait_with_monitor(h, timeout, still_limit=still_limit, progress_limit=progress_limit, detect_full=detect_full, on_count=on_count)
     from watch import Batch, capture
     batch = Batch()
     end = time.monotonic() + timeout

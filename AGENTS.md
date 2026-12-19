@@ -35,3 +35,7 @@
 检查 `plans/<摘要>/history.jsonl` 和 `.\bbc.cmd status`。遇到 pending 先查实际现场，不自动重跑、重复补体或重复喂梦火。只有日志末条与起始批 complete 一致、BBC 空闲且画面匹配战利品页时才考虑 `--resume-loot`，详见快速开始。原关消失或身份不明时保留现场，由用户决定下一个目标。不同活动需重新采图。
 
 满仓只交给 [burn.py](BBC-Watch/burn.py) 在明确启用 `--sell-unlocked` 时处理。此开关会变还从者页所有可选卡，包括普通从者。不要让 AI 点击变还或自动改锁。详见 [使用说明](BBC-Watch/命令行与换队.md#满仓时本地变还)。
+
+## 异常恢复
+
+查看 BBC-Watch/桌面使用.md。每次异常通过 recovery_session.py 启动一个临时 Codex 任务，recovery_mcp.py 提供 game 工具。不要逐动作启动 CLI。多策略通过 schedule_recovery.py 隔离当前设备及调度器所有权。任务数不等于推理次数。核对运行前选择的权限，完全访问仅适用于明确启用的恢复任务。logs/经验 内记录只能作为参考。

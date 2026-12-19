@@ -56,7 +56,7 @@
 <div class="row gap"><label>每批局数 <input id="count" type="number" min="0" max="999" value="0"></label><small class="sub">0 按表执行，可合并相同队伍。</small></div>
 <label class="gap"><input type="checkbox" id="flex">固定前两位，按 CSV 同步第三位</label>
 <label class="gap"><input type="checkbox" id="resume">从战利品页续接，跳过已完成起始批</label>
-<label class="gap"><input type="checkbox" id="ai">允许 Codex 异常恢复（可能发送诊断信息和截图）</label></article>
+<label class="gap"><input type="checkbox" id="ai">允许 Codex 异常恢复（发送诊断信息和截图，目标、权限及任务上限见多策略运行页）</label></article>
 <article><h2>本次消耗上限</h2>
 <div class="row"><label>梦火 <input id="dream" type="number" min="0" value="0"></label><label>跨批重进 <select id="kindFruit"><option value="blue">青铜果实</option><option value="copper">赤铜果实</option></select><input id="fruit" type="number" min="0" value="0"></label></div>
 <p class="sub gap">BBC 既有苹果和梦火设置请单独核对。TCP 零预算不会清空面板。续接时梦火必须为 0。</p>
@@ -66,6 +66,12 @@
 <div id="chainPlan"></div><p class="sub">停止会在安全边界生效，当前战斗可能继续。如需立即中止，请在 BBC 停止并核对剩余局数。</p>
 <pre id="chainLog"></pre></article></section>
 <section id="run" hidden>
+<article><h2>Codex 异常值守</h2>
+<label><input type="checkbox" id="ai_recover">多策略允许自动处理战斗卡顿和找回原地图（发送游戏截图和诊断信息）</label>
+<div class="row gap"><label>原关卡 <input id="ai_quest" maxlength="100" placeholder="完整名称及难度"></label><label>每次运行最多 <input id="ai_budget" type="number" min="1" max="100"> 个独立任务</label></div>
+<label class="gap"><input type="checkbox" id="ai_full_access">恢复任务使用完全访问（两个模式共用）</label>
+<p class="sub">两种权限均无需人工审批。完全访问允许在当前用户权限下读写电脑文件、执行命令。默认仅通过游戏工具操作。</p>
+<p class="sub">路线轮换也使用此名称和上限，留空时沿用路线名。一次异常只启动一个任务，可多次截图和操作。局数不明时暂停对账。</p></article>
 <article id="alertrow" class="row"><label><input type="checkbox" id="desktop_alerts">Windows 系统提醒</label><span class="sub">任务完成、暂停或需要处理时弹窗。连续换段时静默。</span><button class="push tiny" id="dialogtest">测试系统弹窗</button></article>
 <div class="grid">
 <article><h2>调度设置</h2>
@@ -91,7 +97,7 @@ const names={entry:'进本取样点',duel:'冠位战 AP 确认（可选）',loot
 const hints={loot:'BBC 停在战利品页时，点左上角获得的战利品文字取样。程序另行核对下一步。',duel:'在冠位战 AP 确认弹窗核对关名、难度和消耗，再点右侧任务开始文字中心取样。仅适用于此布局。',entry:'在关卡页截图，点击关卡名称的稳定文字或图标。不要选剩余时间、掉落数量等动态内容。',empty:'在编队页点击未装礼装的空槽中心，需要有明显图案。',remove:'进入礼装网格后，点击清空当前礼装的按钮中心。',mlb:'点列表中一张已知满破礼装的满破图标中心。',mlb_team:'点编队页礼装右下角的星标，已有内置特征。',mash:'仅当排班明确指定玛修使用圣骑士形象时，在编队页点她的头像中心。',full:'只在实际满仓提示上点击专有文字。没有样本时，未知弹窗会超时暂停。',battle:'选仅在战斗期间常驻的固定图案，和结算标记成对使用。',result:'选每局出现一次的结算页固定文字。自动计数需要连续两帧识别成功。'};
 for(let i=1;i<=5;i++){names['route'+i]='满仓回程 · 第 '+i+' 步';hints['route'+i]='从游戏主界面开始，按到达原地图所需的顺序截图。点目标的固定文字，最后一步只到地图，不进本。'}
 let c=null,digest='',shotId='',currentSeg='',busy=false,systemDialogs=false,assistShot=false;
-const settings=['root','resource','adb','serial','connect','csv','latest','bbc_dir','bbc_exe','host','port','start_segment','apple','max_pages','max_minutes','direct_edit','dreamfire','ember','storage','chaldea','desktop_alerts','third','return_steps'];
+const settings=['root','resource','adb','serial','connect','csv','latest','bbc_dir','bbc_exe','host','port','start_segment','apple','max_pages','max_minutes','direct_edit','dreamfire','ember','storage','chaldea','desktop_alerts','third','return_steps','ai_budget','ai_quest','ai_recover','ai_full_access'];
 function message(t,error=false){$('message').className='notice '+(error?'bad':'ok');$('message').textContent=t}
 $('message').onclick=()=>message('');
 async function api(op,extra={}){
@@ -258,7 +264,7 @@ click('routePreview',async()=>{
 });
 click('routeStart',async()=>{
  const q=routeRequest(),r=routePlan,o=q.options;if(!r||busy)return;
- if(!await ask('将从'+(o.resume?'战利品页':'队伍确认页')+'启动 '+o.route+'，共 '+r.total+' 局。设备 '+q.c.serial+'。梦火上限 '+o.dream+'，跨批果实 '+o.fruit+'，BBC 批内补体另计。'+(o.ai?'允许 Codex 恢复。':'')+'请核对队伍、策略和历史，确认没有重复执行。'))return;
+ if(!await ask('将从'+(o.resume?'战利品页':'队伍确认页')+'启动 '+o.route+'，共 '+r.total+' 局。设备 '+q.c.serial+'。梦火上限 '+o.dream+'，跨批果实 '+o.fruit+'，BBC 批内补体另计。'+(o.ai?'允许 Codex 找回 '+(q.c.ai_quest||o.route)+'，最多 '+q.c.ai_budget+' 个任务。'+(q.c.ai_full_access?'已开启完全访问，可无审批执行电脑命令。':''):'')+'请核对队伍、策略和历史，确认没有重复执行。'))return;
  if(o.sell&&!await ask('确认已经锁定全部需要保留的卡牌？将不可撤销地变还所有未锁定可选从者、芙芙和种火。'))return;
  await api('route_start',{...q,ack:r.token,burn_ack:o.sell?'变还全部未锁定卡牌':''});invalidateRoute();await status()
 });
@@ -269,6 +275,10 @@ async function status(){
  let p=r.progress;$('status').textContent=p.phase?'第 '+(p.index+1)+' 段 · '+p.key+' 局 · 本段累计完成 '+p.completed+' 局\n'+(p.note||''):'尚无实机进度。';
  $('auditing').hidden=busy||p.phase!=='audit';$('resolving').hidden=busy||!['full','dream','return','editing','interrupted'].includes(p.phase);
  for(let k of ['start','archive','exit','audit','resolved','preview','sample','save'])$(k).disabled=busy;
+ if(busy){
+  const recent=[...r.log].reverse().find(x=>/恢复结束|独立恢复任务|恢复 \d+\/\d+|恢复目标/.test(x));
+  if(recent&&!recent.includes('恢复结束'))$('busy').textContent=recent.slice(10,75);
+ }
  $('chainLog').textContent=lines;$('routeStop').disabled=!busy;$('routePreview').disabled=busy;
  $('stop').disabled=!busy
 }
@@ -276,6 +286,7 @@ for(let k of ['start','audit','resolved'])click(k,async()=>{
  collect();if(!digest)throw new Error('请先读取本次 CSV。');
  if(k==='audit'&&!Number.isInteger($('actual').valueAsNumber))throw new Error('请填写本段累计已完成局数。');
  let text='即将操作游戏并启动 BBC。请确认游戏在原关卡、没有其他自动化任务，配队及苹果设置正确。'+($('one').checked?'本次只联调一段。':'本次允许连续执行所有剩余段。')+' 起始段为 '+c.start_segment+'，已有同表进度时优先续跑。';
+ if(c.ai_recover)text+=' 允许 Codex 找回 '+c.ai_quest+'，最多 '+c.ai_budget+' 个任务。'+(c.ai_full_access?'已开启完全访问，可无审批执行电脑命令。':'');
  if(!await ask(text))return;
  const sale=c.ember==='store'&&c.storage==='sell';
  if(sale&&!await ask('变还不可撤销。本次联调允许在保管室容量为零时，自动变还一张未锁定的四星种火吗？没有完成实机验收，建议首次选择暂停。'))return;

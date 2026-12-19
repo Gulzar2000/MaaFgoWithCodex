@@ -168,7 +168,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(res.steps, 6)
             self.assertEqual(
                 [c[0] for c in adapter.calls],
-                ['stop_bbc', 'read_remaining_count', 'restart_game', 'tap', 'run_reenter', 'resume_bbc'],
+                ['stop_bbc', 'read_remaining_count', 'restart_game', 'tap', 'run_reenter', 'read_remaining_count', 'resume_bbc'],
             )
             self.assertEqual(adapter.calls[3], ('tap', 640, 500, (2560, 1440)))
             self.assertTrue((res.trace_dir / 'trace.jsonl').exists())
@@ -222,7 +222,7 @@ class RecoveryTests(unittest.TestCase):
                 _decision('resume_bbc', quest_status='ready_to_run', reason='补点启动 BBC'),
                 _decision('done', quest_status='in_progress', reason='确认运行中'),
             ])
-            ctx = recovery.RecoveryContext(mode='watch', event='unexpected_idle', expect_bbc_running=True)
+            ctx = recovery.RecoveryContext(mode='watch', event='unexpected_idle', quest_hint='sword7', expect_bbc_running=True)
             res = recovery.RecoveryRunner(ctx, adapter=adapter, client=client, log_root=Path(d)).run()
             self.assertTrue(res.recovered)
             self.assertEqual(res.steps, 3)
@@ -246,36 +246,90 @@ class RecoveryTests(unittest.TestCase):
             self.assertFalse(res2.recovered)
             self.assertEqual(res2.status, 'limit_exceeded')
 
-    def test_codex_client_resume_and_fallback(self):
-        calls = []
+    def test_uncertain_count_does_not_restart(self):
+        for count,upper in [(None,8),(9,8),(8,8)]:
+            with tempfile.TemporaryDirectory() as d:
+                a=FakeAdapter(bbc_states=[("idle","",42)],remaining=None)
+                ctx=recovery.RecoveryContext(mode="chain",event="halt",quest_hint="A",remaining_runs=count,ceiling=upper)
+                client=FakeClient([_decision("resume_bbc"),_decision("abort")])
+                result=recovery.RecoveryRunner(ctx,adapter=a,client=client,log_root=Path(d)).run()
+                self.assertFalse(result.recovered)
+                self.assertNotIn("resume_bbc",[x[0] for x in a.calls])
 
-        def fake_run(args, cwd, input, stdout, stderr, timeout, env, creationflags):
-            calls.append(args)
-            out_idx = args.index('-o') + 1
-            out_file = Path(args[out_idx])
-            if 'resume' in args and len(calls) == 2:
-                out_file.write_text(json.dumps(_decision('wait', seconds=2)), encoding='utf-8')
-                return SimpleNamespace(returncode=0, stdout=b'', stderr=b'')
-            if 'resume' in args and len(calls) == 3:
-                return SimpleNamespace(returncode=1, stdout=b'', stderr=b'resume error')
-            out_file.write_text(json.dumps(_decision('done')), encoding='utf-8')
-            line = json.dumps({'type': 'thread.started', 'thread_id': 'thr-123'}).encode('utf-8')
-            return SimpleNamespace(returncode=0, stdout=line + b'\n', stderr=b'')
+    def test_stop_before_motion_and_unknown(self):
+        for stop in (True,False):
+            with tempfile.TemporaryDirectory() as d:
+                a=FakeAdapter()
+                client=FakeClient([_decision("tap",x=40,y=20) if stop else _decision("done",quest_status="unknown")])
+                def check():
+                    if stop and client.payloads: raise RuntimeError("cancel")
+                ctx=recovery.RecoveryContext(mode="watch",event="stalled",quest_hint="A",check=check)
+                result=recovery.RecoveryRunner(ctx,adapter=a,client=client,log_root=Path(d)).run()
+                self.assertFalse(result.recovered)
+                self.assertFalse(a.calls)
 
-        with tempfile.TemporaryDirectory() as d, patch('recovery.subprocess.run', side_effect=fake_run):
-            exe = Path(d) / 'codex.exe'
-            exe.write_text('', encoding='utf-8')
-            client = recovery.CodexRecoveryClient(model='gpt-6.3-astra', exe=exe)
-            d1 = client.decide({'step': 1}, None, [])
-            self.assertEqual(d1['action'], 'done')
-            self.assertEqual(client.thread_id, 'thr-123')
-            d2 = client.decide({'step': 2}, None, [])
-            self.assertEqual(d2['action'], 'wait')
-            self.assertIn('resume', calls[1])
-            self.assertIn('thr-123', calls[1])
-            d3 = client.decide({'step': 3}, None, [{'step': 1, 'action': 'done'}])
-            self.assertEqual(d3['action'], 'done')
-            self.assertIn('--ephemeral', calls[3])
+    def test_notes_are_specific_to_target_and_event(self):
+        with tempfile.TemporaryDirectory() as d:
+            for target,event,notes in [("A","halt",[]),("B","halt",[]),("A","stalled",[]),("A","halt",["map"])]:
+                client=FakeClient([dict(_decision("done"),lesson="map")])
+                ctx=recovery.RecoveryContext(mode="watch",event=event,quest_hint=target)
+                result=recovery.RecoveryRunner(ctx,adapter=FakeAdapter(),client=client,log_root=Path(d)).run()
+                self.assertTrue(result.recovered)
+                self.assertEqual(client.payloads[0][0]["unverified_notes"],notes)
+
+    def test_one_process_multiple_mcp_screenshots(self):
+        import threading, base64
+        import recovery_mcp
+        import recovery_session
+        from unittest.mock import MagicMock
+        with tempfile.TemporaryDirectory() as folder:
+            pic=Path(folder)/"sample.png"
+            Image.new("RGB",(128,72),"red").save(pic)
+            session=recovery_session.CodexSession("codex","mock","test",lambda:None,20)
+            proc=MagicMock(returncode=0)
+            done=threading.Event()
+            proc.poll.side_effect=lambda: 0 if done.is_set() else None
+            replies=[]
+            def task():
+                try:
+                    for act in ("observe","tap"):
+                        msg=dict(method="tools/call",params=dict(name="game",
+                            arguments=dict(action=act,x=45,y=12,reason="test",quest_status="visible")))
+                        replies.append(recovery_mcp.dispatch(msg,session.listener.getsockname()[1],session.token))
+                    session.output.write_text(json.dumps(dict(action="done",reason="ok")),encoding="utf8")
+                finally:
+                    done.set()
+            with patch("recovery_session.subprocess.Popen",return_value=proc) as start:
+                try:
+                    session.start({},pic)
+                    worker=threading.Thread(target=task,daemon=True)
+                    worker.start()
+                    for action in ("observe","tap","done"):
+                        self.assertEqual(session.decide({},pic,[])["action"],action)
+                    worker.join(2)
+                    self.assertEqual(len(replies),2)
+                    for response in replies:
+                        self.assertEqual(base64.b64decode(response["content"][1]["data"]),pic.read_bytes())
+                    start.assert_called_once()
+                finally: session.close()
+
+    def test_session_permissions_and_budget(self):
+        from recovery_session import CodexSession
+        from unittest.mock import MagicMock
+        budget=recovery.Budget(1)
+        budget.take(print)
+        with self.assertRaises(RuntimeError): budget.take(print)
+        for full,mode in [(True,"danger-full-access"),(False,"read-only")]:
+            session=CodexSession("codex","mock","test",lambda:None,30,full)
+            with patch("recovery_session.subprocess.Popen",return_value=MagicMock()) as start:
+                try:
+                    session.start({},None)
+                    args=start.call_args.args[0]
+                    self.assertIn("--ephemeral",args)
+                    self.assertEqual(args[args.index("--sandbox")+1],mode)
+                    self.assertIn('approval_policy="never"',args)
+                    self.assertIn('approval_mode="approve"',str(next(i for i in args if i.startswith("mcp_servers."))))
+                finally: session.close()
 
     def test_bbc_wait_with_monitor(self):
         blank = Image.new('L', (84, 29), 255)
@@ -339,7 +393,7 @@ class RecoveryTests(unittest.TestCase):
                  patch('bbc.lock'), \
                  patch('bbc.state', return_value=('idle', '', 42)), \
                  patch('bbc.wait_with_monitor', side_effect=[(2, 'stalled', ''), (0, 'complete', ''), (0, 'complete', '')]), \
-                 patch('bbc.read_remaining_count', return_value=2), \
+                 patch('bbc.read_remaining_count', return_value=2), patch('watch.capture',return_value=None), \
                  patch('observer.foreground', return_value=True), \
                  patch.object(route, 'load', return_value={}), \
                  patch.object(route, 'advance') as nav, \

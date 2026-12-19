@@ -124,6 +124,12 @@ class Engine:
             bbc.k.CloseHandle(bbc.w.HANDLE(handle))
 
     def _live(self,command,value,one):
+        if self.c.get("ai_recover"):
+            from config_store import FROZEN,ZIPPED
+            if FROZEN or ZIPPED: raise Halt("自动恢复需要 BBC-Watch 源码版。")
+            if not self.c["ai_quest"].strip(): raise Halt("请填写需要找回的关卡全名和难度。")
+            from recovery import find_codex_exe
+            find_codex_exe()
         self.verify_config()
         p=self.p
         if p["phase"] in ("running","launching"):
@@ -170,6 +176,15 @@ class Engine:
     def execute(self,one=True):
         p=self.p
         cleaned=set()
+        recovered=set()
+        def restore(event,reason):
+            key=(p["index"],p["completed"],event)
+            if not self.c.get("ai_recover") or key in recovered:
+                return False
+            recovered.add(key)
+            from schedule_recovery import return_to_map
+            return_to_map(self,event,reason)
+            return True
         def recover(remaining):
             key=(p["index"],remaining)
             if key in cleaned:
@@ -192,19 +207,33 @@ class Engine:
                 except InventoryFull:
                     if recover(n): return Step.REENTER
                     return Step.PAUSE
-                if not p["changed"]:
-                    self.form.change(seg)
-                    self.save("editing",changed=True)
-                else:
-                    self.log("已有本段换队记录，不重复换队。")
-                self.form.expect("support")
+                except (RuntimeError,OSError) as exc:
+                    if not restore("enter_failed",str(exc)): raise
+                    self.save("map","已回到原关卡。")
+                    return Step.REENTER
+                try:
+                    if not p["changed"]:
+                        self.form.change(seg)
+                        self.save("editing",changed=True)
+                    else:
+                        self.log("已有本段换队记录，不重复换队。")
+                    self.form.expect("support")
+                except InventoryFull: raise
+                except (RuntimeError,OSError) as exc:
+                    if not restore("form_failed",str(exc)): raise
+                    self.save("map","重新执行本段编队。",changed=False)
+                    return Step.REENTER
                 self.guard()
                 if fingerprint(self.c,self.s)!=p["id"]: raise Halt("配队文件被修改，请重新核对。")
                 self.bbc.configure(runtime_team(self.c,seg),n)
                 self.form.expect("support")
                 self.check()
                 self.save("launching","正在请求 BBC 启动。")
-                report=self.bbc.run(n,BattleObserver(self.d,self.v,self.log),self.cancel,
+                observer=BattleObserver(self.d,self.v,self.log)
+                if self.c.get("ai_recover"):
+                    from schedule_recovery import LiveWatch
+                    observer.live_watch=LiveWatch(self)
+                report=self.bbc.run(n,observer,self.cancel,
                                     lambda:self.save("running","已确认 BBC 正在战斗，暂停调度器点击。"))
                 if report.count is None or not (0<=report.count<=n):
                     note=ember_handler.handle(self.c,None) if report.full else ""
@@ -217,10 +246,16 @@ class Engine:
                     return Step.PAUSE
                 if not report.complete or total!=seg.count:
                     self.save("audit","BBC 提早停止，请核对本段累计已完成局数。",completed=total)
+                    if total<seg.count and restore("early_stop",report.reason):
+                        self.save("map","完成数已核对，续跑本段剩余局数。")
+                        return Step.REENTER
                     return Step.PAUSE
                 self.save("return","完成数已核对，正在确认关卡页。",completed=total)
                 self.guard()
-                self.form.leave()
+                try: self.form.leave()
+                except InventoryFull: raise
+                except (RuntimeError,OSError) as exc:
+                    if not restore("leave_failed",str(exc)): raise
                 self.save("after")
             if p["phase"] in ("after","advance"):
                 if p["completed"]!=seg.count: raise Halt("未刷完本段，禁止推进。")

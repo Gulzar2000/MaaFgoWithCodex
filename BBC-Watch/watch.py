@@ -219,10 +219,17 @@ def monitor(args):
             return 0
         logging.warning('停止或异常 %s %s',event,body[:400])
         if recover_mode:
+            if not h or event in ("replaced","missing","ambiguous") or (batch.window and batch.window!=h):
+                logging.error("BBC 连接或实例变化，暂停核对。")
+                return 1
             if recoveries>=max_recoveries or time.monotonic()>=deadline:
                 logging.error('已达最大 AI 自动恢复次数 (%s) 或超时，停止监控。',max_recoveries)
                 return 1
             import bbc, recovery
+            if event=="stalled" and not calls and im is not None and guarded_retry(im,h):
+                calls+=1
+                batch=Batch()
+                continue
             quest_hint=(getattr(args,'quest','') or target or getattr(args,'route','') or '')
             model=getattr(args,'model',None) or recovery.DEFAULT_MODEL
             logging.info('正在启动 Codex (%s) 闭环恢复...',model)
@@ -232,7 +239,8 @@ def monitor(args):
                     mode='watch',
                     event=event,
                     detail=body[:200],
-                    quest_hint=quest_hint,
+                    quest_hint=quest_hint,handle=h,full_access=getattr(args,"ai_full_access",False),
+                    ceiling=batch.counter if isinstance(batch.counter,int) else None,
                     route_name=getattr(args,'route',None),
                     route_refs=route_refs,
                     expect_bbc_running=True,
@@ -295,6 +303,7 @@ def main():
     p.add_argument('--retry',action='store_true')
     p.add_argument('--raid',action='store_true')
     p.add_argument('--recover',action='store_true')
+    p.add_argument('--ai-full-access',action='store_true',help='仅本次自动恢复使用完全访问')
     p.add_argument('--model',type=str,default=None)
     p.add_argument('--quest',type=str,default='')
     p.add_argument('--route',type=str,default=None)
@@ -311,7 +320,11 @@ def main():
     if args.sell_unlocked and not args.route: p.error('--sell-unlocked 需指定原关 --route')
     if args.blue_budget<0 or (args.blue_budget and not args.sell_unlocked): p.error('青铜果实预算仅用于变还后重进')
     if args.recover and (args.local or args.retry): p.error('--recover cannot combine with --local or --retry')
-    if args.recover: args.image=True
+    if args.recover:
+        args.image=True
+        if not (args.quest or args.route or args.raid or args.probe):
+            args.quest=input("输入原关卡完整名称与难度 > ").strip()
+            if not args.quest: p.error("自动恢复需要原关卡信息")
     if args.max_recoveries<1 or args.max_recoveries>20: p.error('invalid --max-recoveries')
     if args.raid and (not args.image or args.retry or args.local): p.error('--raid requires --image only')
     if args.retry and (not args.image or args.local): p.error('--retry requires --image and Codex')

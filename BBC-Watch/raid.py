@@ -47,3 +47,8 @@ def record(target,event,answer,root=ROOT):
         winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
     return status
 
+
+def remember(target,event,lesson,folder):
+    folder.mkdir(exist_ok=True,parents=True)
+    stamp=datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
+    save(folder/(stamp+'.json'),dict(target=target,event=event,lesson=lesson[:200],verified=False))

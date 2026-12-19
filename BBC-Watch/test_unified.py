@@ -36,6 +36,18 @@ class UnifiedTests(unittest.TestCase):
         self.assertNotIn("--sell-unlocked",job["args"])
         self.assertNotIn("--ai-recover",job["args"])
 
+    def test_route_ai_settings_confirmed(self):
+        self.c.update(ai_full_access=True,ai_quest="树 A VII",ai_budget=4)
+        basic=route_job.prepare(self.c,self.params)
+        self.assertNotIn("--ai-full-access",basic["args"])
+        self.params["ai"]=True
+        job=route_job.prepare(self.c,self.params)
+        self.assertIn("--ai-full-access",job["args"])
+        self.assertIn("--quest=树 A VII",job["args"])
+        self.assertEqual(job["args"][job["args"].index("--ai-budget")+1],"4")
+        self.c["ai_full_access"]=False
+        self.assertNotEqual(job["token"],route_job.prepare(self.c,self.params)["token"])
+
     def test_extra_column_is_not_silently_discarded(self):
         text=self.csv.read_text(encoding="utf-8-sig").splitlines()
         text[1]+=",unexpected"

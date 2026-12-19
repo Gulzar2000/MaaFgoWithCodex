@@ -151,6 +151,7 @@ class BBC:
         seen={}
         now=0
         last_capture=-10
+        last_watch=-10
         while time.monotonic()<end:
             if cancel.is_set(): raise BBCError("用户停止，需核对局数。")
             s=self.call("get_status")
@@ -174,6 +175,9 @@ class BBC:
                 if not began: started()
                 began=True
                 halted=None
+                if now-last_watch>=5 and getattr(observer,"live_watch",None) is not None:
+                    observer.live_watch.poll(now)
+                    last_watch=now
                 if now-last_capture>1.6 and observer.enabled:
                     observer.observe()
                     last_capture=now

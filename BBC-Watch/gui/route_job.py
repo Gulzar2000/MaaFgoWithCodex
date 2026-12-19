@@ -65,6 +65,9 @@ def prepare(c, options):
     args = ["chain","--csv",str(source),"--batch",str(first),"--through",str(last),
             "--route",name or "", "--dream-budget",str(dream),"--bbc-mode",mode,
             "--bbc-host",c["host"],"--bbc-port",str(c["port"])]
+    if ai:
+        if c["ai_full_access"]: args.append("--ai-full-access")
+        args.extend(["--ai-budget",str(c["ai_budget"]),"--quest="+(c["ai_quest"].strip() or name or "")])
     if count: args.extend(["--count",str(count)])
     if fruit: args.extend(["--"+kind+"-budget",str(fruit)])
     for enabled, option in ((flex,"--flex-third"),(resume,"--resume-loot"),

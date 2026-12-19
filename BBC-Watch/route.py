@@ -126,7 +126,7 @@ def formation(im):
         if cv.matchTemplate(region,template,cv2.TM_CCOEFF_NORMED).max()<.85: return False
     return True
 
-def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=False,sell_unlocked=False):
+def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=False,sell_unlocked=False,check=lambda:None):
     budget=budget if budget is not None else refill.Budget()
     if budget.pending: raise RuntimeError('上次补体结果不明')
     if budget.remaining and record is None: raise ValueError('缺少补体记录')
@@ -135,6 +135,7 @@ def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=Fals
         until=time.monotonic()+25
         scrolls=0
         while time.monotonic()<until:
+            check()
             im=o.frame()
             try:
                 norm=normalized(im)
@@ -177,11 +178,13 @@ def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=Fals
                 vp=infer_viewport_pil(fresh)
                 sx,sy1=vp.map_point(466,round(524*.81),932,524)
                 _,sy2=vp.map_point(466,round(524*.5),932,524)
+                check()
                 o.adb(f'shell:input swipe {sx} {sy1} {sx} {sy2} 620')
                 scrolls+=1
                 time.sleep(1.2)
                 continue
             if step=='confirm' and not selected and refill.seen(im,'header'):
+                check()
                 budget.refill(record)
                 until=time.monotonic()+25
                 continue
@@ -200,6 +203,7 @@ def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=Fals
                         if stop_before_confirm: return
                     x,y=selected
                     px,py=vp.map_point(x,y,932,524)
+                    check()
                     o.adb(f'shell:input tap {px} {py}')
                     time.sleep(1.4)
                     break
@@ -208,6 +212,7 @@ def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=Fals
             raise RuntimeError(f'{step} 未匹配，停留现场。请手动核对关卡或助战，不自动选择其他目标')
     until=time.monotonic()+18
     while time.monotonic()<until:
+        check()
         if formation(o.frame()):
             refill.guard()
             print('重进已到队伍确认页，本次累计使用',budget.kind,budget.used)

@@ -4,43 +4,11 @@
     "action": {
       "type": "string",
       "enum": [
-        "tap",
-        "long_press",
-        "swipe",
-        "back",
-        "wait",
-        "restart_game",
-        "stop_bbc",
-        "dismiss_bbc",
-        "run_reenter",
-        "run_form",
-        "resume_bbc",
         "done",
         "abort"
       ]
     },
-    "x": {
-      "type": ["integer", "null"]
-    },
-    "y": {
-      "type": ["integer", "null"]
-    },
-    "x2": {
-      "type": ["integer", "null"]
-    },
-    "y2": {
-      "type": ["integer", "null"]
-    },
-    "duration_ms": {
-      "type": ["integer", "null"]
-    },
-    "seconds": {
-      "type": ["integer", "null"]
-    },
     "reason": {
-      "type": "string"
-    },
-    "screen_summary": {
       "type": "string"
     },
     "quest_status": {
@@ -55,20 +23,17 @@
     },
     "next_step": {
       "type": "string"
+    },
+    "lesson": {
+      "type": "string"
     }
   },
   "required": [
     "action",
-    "x",
-    "y",
-    "x2",
-    "y2",
-    "duration_ms",
-    "seconds",
     "reason",
-    "screen_summary",
     "quest_status",
-    "next_step"
+    "next_step",
+    "lesson"
   ],
   "additionalProperties": false
 }

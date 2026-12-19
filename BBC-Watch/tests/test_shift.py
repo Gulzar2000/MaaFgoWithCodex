@@ -205,6 +205,24 @@ class Runner(unittest.TestCase):
         self.assertEqual(self.e.p["phase"],"audit")
         self.assertEqual(self.e.p["completed"],0)
 
+    def test_ai_return_to_map(self):
+        self.c.update(ai_recover=True,ai_quest="A")
+        self.e.form.enter.side_effect=[Halt("offline"),None,None]
+        self.results=[Report(1,False,"early"),Report(2,False,"ok",True)]
+        with patch("schedule_recovery.return_to_map") as restore:
+            self.e.execute()
+            self.assertEqual(restore.call_count,2)
+        self.assertEqual(self.calls,[3,2])
+        self.assertEqual(self.e.p["index"],1)
+
+    def test_ai_unknown_result_still_audited(self):
+        self.c.update(ai_recover=True,ai_quest="A")
+        self.results=[Report(None,False,"unknown")]
+        with patch("schedule_recovery.return_to_map") as restore:
+            self.e.execute()
+            restore.assert_not_called()
+        self.assertEqual(self.e.p["phase"],"audit")
+
     def test_same_coordinates_new_quest(self):
         with patch("vision.key_dir",return_value=self.folder):
             mark=self.folder/"entry.json"
