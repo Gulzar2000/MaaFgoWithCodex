@@ -66,6 +66,9 @@ class ScheduleTests(unittest.TestCase):
         with self.assertRaises(ValueError): store.validate({"entry":[float("nan"),.2]})
         with self.assertRaises(ValueError): store.validate({"stars":[5]})
         with self.assertRaises(ValueError): store.validate({"port":0})
+        self.assertEqual(CFG["ai_provider"],"codex")
+        self.assertEqual(store.validate({"ai_provider":"agy"})["ai_provider"],"agy")
+        with self.assertRaises(ValueError): store.validate({"ai_provider":"unknown"})
         c=store.validate({"port":26777,"teams":{"a":"a.json"},"segments":{"1-2":"b.json"}})
         self.assertEqual(store.binding(c,SimpleNamespace(key="1-2",team="a")),"b.json")
 

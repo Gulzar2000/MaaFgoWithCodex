@@ -65,7 +65,7 @@ def return_to_map(engine, event, detail):
         engine.ai_budget = Budget(engine.c["ai_budget"])
     result = recover(RecoveryContext(mode="schedule",event=event,detail=detail[:200],
         quest_hint=engine.c["ai_quest"].strip(),expect_bbc_running=False,check=engine.check,
-        adapter=MapAdapter(engine),log=engine.log,budget=engine.ai_budget,full_access=engine.c["ai_full_access"]))
+        provider=engine.c["ai_provider"],adapter=MapAdapter(engine),log=engine.log,budget=engine.ai_budget,full_access=engine.c["ai_full_access"]))
     if not result.recovered:
         raise RuntimeError(f"原关卡恢复停止 {result.status} · {result.reason}")
     engine.guard()
@@ -118,7 +118,7 @@ class LiveWatch(MapAdapter):
         self.attempts+=1
         if not hasattr(e,"ai_budget"): e.ai_budget=Budget(e.c["ai_budget"])
         result=recover(RecoveryContext(mode="schedule_live",event=event,quest_hint=e.c["ai_quest"],
-            check=e.check,adapter=self,log=e.log,budget=e.ai_budget,full_access=e.c["ai_full_access"]))
+            provider=e.c["ai_provider"],check=e.check,adapter=self,log=e.log,budget=e.ai_budget,full_access=e.c["ai_full_access"]))
         if not result.recovered:
             raise RuntimeError(f"战斗恢复停止 {result.status} · {result.reason}")
         self.batch=Batch()

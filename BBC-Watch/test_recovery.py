@@ -1,5 +1,6 @@
 import csv
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -411,6 +412,176 @@ class RecoveryTests(unittest.TestCase):
                 history = next((Path(d) / 'plans').glob('*/history.jsonl')).read_text(encoding='utf-8')
                 self.assertIn('ai_recover_start', history)
                 self.assertIn('ai_recover_ok', history)
+
+    def test_find_agy_exe_and_provider_defaults(self):
+        self.assertEqual(recovery.normalize_provider(None), recovery.DEFAULT_PROVIDER)
+        self.assertEqual(recovery.normalize_provider('agy'), 'agy')
+        self.assertEqual(recovery.default_model('codex'), recovery.DEFAULT_MODEL)
+        self.assertEqual(recovery.default_model('agy'), recovery.DEFAULT_AGY_MODEL)
+        with self.assertRaises(ValueError):
+            recovery.normalize_provider('invalid')
+        with tempfile.TemporaryDirectory() as d:
+            good = Path(d) / 'agy.exe'
+            good.write_bytes(b'stub')
+            bad = Path(d) / 'other.exe'
+            bad.write_bytes(b'stub')
+            with patch.dict(os.environ, {'BBC_AGY_EXE': str(good)}, clear=False):
+                self.assertEqual(recovery.find_agy_exe(), good)
+                self.assertEqual(recovery.find_ai_exe('agy'), good)
+            with patch.dict(os.environ, {'BBC_AGY_EXE': str(bad)}, clear=False):
+                with self.assertRaises(FileNotFoundError):
+                    recovery.find_agy_exe()
+            with patch.dict(os.environ, {'BBC_AGY_EXE': 'agy.exe'}, clear=False):
+                with self.assertRaises(FileNotFoundError):
+                    recovery.find_agy_exe()
+
+    def test_agy_session_flags_isolation_and_output(self):
+        import recovery_session
+        from unittest.mock import MagicMock
+
+        for full in (False, True):
+            session = recovery_session.create_session('agy', 'agy.exe', 'gemini-4-hydrogen-medium', 'test', lambda: None, 30, full)
+            proc = MagicMock(returncode=0)
+            proc.poll.return_value = 0
+            captured = {}
+
+            def fake_popen(cmd, **kwargs):
+                captured['cmd'] = cmd
+                captured['cwd'] = Path(kwargs['cwd'])
+                mcp_path = captured['cwd'] / '.agents' / 'mcp_config.json'
+                captured['mcp'] = json.loads(mcp_path.read_text(encoding='utf8'))
+                settings_path = Path(cmd[cmd.index('--settings') + 1])
+                captured['settings'] = json.loads(settings_path.read_text(encoding='utf8'))
+                kwargs['stdout'].write(json.dumps({
+                    'status': 'SUCCESS',
+                    'response': '',
+                    'structured_output': {
+                        'action': 'done',
+                        'reason': '已恢复',
+                        'quest_status': 'in_progress',
+                        'next_step': '继续',
+                        'lesson': '',
+                    },
+                }))
+                kwargs['stdout'].flush()
+                return proc
+
+            with patch('recovery_session.subprocess.Popen', side_effect=fake_popen):
+                try:
+                    res = session.decide({'step': 1}, Path('dummy.png'), [])
+                    self.assertEqual(res['action'], 'done')
+                    self.assertEqual(res['screen_summary'], '已恢复')
+                    cmd = captured['cmd']
+                    self.assertIn('-p', cmd)
+                    self.assertIn('observe', cmd[cmd.index('-p') + 1])
+                    self.assertEqual(cmd[cmd.index('--output-format') + 1], 'json')
+                    self.assertEqual(Path(cmd[cmd.index('--json-schema') + 1]).name, 'recovery-schema.json')
+                    self.assertIn('--disable-slash-commands', cmd)
+                    self.assertEqual(cmd[cmd.index('--model') + 1], 'gemini-4-hydrogen-medium')
+                    if full:
+                        self.assertIn('--dangerously-skip-permissions', cmd)
+                        self.assertNotIn('--sandbox', cmd)
+                    else:
+                        self.assertIn('--sandbox', cmd)
+                        self.assertNotIn('--dangerously-skip-permissions', cmd)
+                        self.assertEqual(captured['settings']['toolPermission'], 'request-review')
+                    self.assertEqual(captured['settings']['permissions']['allow'], ['mcp(bbc/game)'])
+                    bbc_cfg = captured['mcp']['mcpServers']['bbc']
+                    self.assertEqual(bbc_cfg['timeoutSeconds'], 360)
+                    self.assertEqual(bbc_cfg['tools'], {'game': {'eager': True}})
+                finally:
+                    session.close()
+
+    def test_agy_session_multiple_mcp_screenshots(self):
+        import threading, base64
+        import recovery_mcp
+        import recovery_session
+        from unittest.mock import MagicMock
+
+        with tempfile.TemporaryDirectory() as folder:
+            pic = Path(folder) / 'sample.png'
+            Image.new('RGB', (128, 72), 'blue').save(pic)
+            session = recovery_session.AgySession('agy.exe', '', 'test', lambda: None, 20)
+            proc = MagicMock(returncode=0)
+            done = threading.Event()
+            proc.poll.side_effect = lambda: 0 if done.is_set() else None
+            replies = []
+
+            def task():
+                try:
+                    for act in ('observe', 'tap'):
+                        msg = dict(method='tools/call', params=dict(name='game',
+                            arguments=dict(action=act, x=45, y=12, reason='test', quest_status='visible')))
+                        replies.append(recovery_mcp.dispatch(msg, session.listener.getsockname()[1], session.token))
+                    session.stdout_path.write_text(json.dumps({
+                        'status': 'SUCCESS',
+                        'response': json.dumps({
+                            'action': 'done',
+                            'reason': 'ok',
+                            'quest_status': 'in_progress',
+                            'next_step': '',
+                            'lesson': '',
+                        }),
+                    }), encoding='utf8')
+                finally:
+                    done.set()
+
+            with patch('recovery_session.subprocess.Popen', return_value=proc) as start:
+                try:
+                    session.start({}, pic)
+                    self.assertNotIn('--model', start.call_args.args[0])
+                    worker = threading.Thread(target=task, daemon=True)
+                    worker.start()
+                    for action in ('observe', 'tap', 'done'):
+                        self.assertEqual(session.decide({}, pic, [])['action'], action)
+                    worker.join(2)
+                    self.assertEqual(len(replies), 2)
+                    for response in replies:
+                        self.assertEqual(base64.b64decode(response['content'][1]['data']), pic.read_bytes())
+                    start.assert_called_once()
+                finally:
+                    session.close()
+
+    def test_incident_diagnose_agy(self):
+        import incident
+
+        captured = {}
+
+        def fake_run(args, **kwargs):
+            captured['args'] = args
+            settings_path = Path(args[args.index('--settings') + 1])
+            captured['settings'] = json.loads(settings_path.read_text(encoding='utf8'))
+            captured['has_image'] = (Path(kwargs['cwd']) / 'game.png').exists()
+            return SimpleNamespace(
+                returncode=0,
+                stdout=json.dumps({
+                    'status': 'SUCCESS',
+                    'structured_output': {
+                        'action': 'hold',
+                        'reason': '测试暂停',
+                        'next_step': '人工检查',
+                    },
+                }).encode('utf-8'),
+                stderr=b'',
+            )
+
+        with patch('recovery.find_agy_exe', return_value=Path('C:/agy/agy.exe')), \
+             patch('incident.subprocess.run', side_effect=fake_run):
+            img = Image.new('RGB', (16, 16), 'black')
+            ans = incident.diagnose({'event': 'stalled'}, image=img, provider='agy', model='gemini-4-hydrogen-low')
+            self.assertEqual(ans['action'], 'hold')
+            self.assertTrue(captured['has_image'])
+            self.assertEqual(captured['settings']['permissions']['allow'], ['read_file'])
+            self.assertIn('--sandbox', captured['args'])
+            self.assertEqual(captured['args'][captured['args'].index('--model') + 1], 'gemini-4-hydrogen-low')
+
+        with patch('recovery.find_agy_exe', return_value=Path('C:/agy/agy.exe')), \
+             patch('incident.subprocess.run', side_effect=fake_run):
+            ans2 = incident.diagnose({'event': 'halt'}, image=None, provider='agy')
+            self.assertEqual(ans2['reason'], '测试暂停')
+            self.assertFalse(captured['has_image'])
+            self.assertEqual(captured['settings'], {'toolPermission': 'strict'})
+            self.assertNotIn('--model', captured['args'])
 
 
 if __name__ == '__main__':

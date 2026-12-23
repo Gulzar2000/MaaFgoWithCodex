@@ -128,8 +128,8 @@ class Engine:
             from config_store import FROZEN,ZIPPED
             if FROZEN or ZIPPED: raise Halt("自动恢复需要 BBC-Watch 源码版。")
             if not self.c["ai_quest"].strip(): raise Halt("请填写需要找回的关卡全名和难度。")
-            from recovery import find_codex_exe
-            find_codex_exe()
+            from recovery import find_ai_exe
+            find_ai_exe(self.c["ai_provider"])
         self.verify_config()
         p=self.p
         if p["phase"] in ("running","launching"):

@@ -138,6 +138,9 @@ def monitor(args):
         route_refs=route.load(args.route,allow_direct=sell)
     recoveries=0
     max_recoveries=getattr(args,'max_recoveries',3)
+    import recovery
+    ai_provider=recovery.normalize_provider(getattr(args,'ai_provider',None))
+    ai_label=recovery.provider_label(ai_provider)
     seen_popups={}
     last_adb=-10.0
     halted_since=None
@@ -231,8 +234,8 @@ def monitor(args):
                 batch=Batch()
                 continue
             quest_hint=(getattr(args,'quest','') or target or getattr(args,'route','') or '')
-            model=getattr(args,'model',None) or recovery.DEFAULT_MODEL
-            logging.info('正在启动 Codex (%s) 闭环恢复...',model)
+            model=getattr(args,'model',None)
+            logging.info('正在启动 %s (%s) 闭环恢复...',ai_label,model or 'default')
             ctrl_lock=bbc.lock()
             try:
                 ctx=recovery.RecoveryContext(
@@ -244,6 +247,7 @@ def monitor(args):
                     route_name=getattr(args,'route',None),
                     route_refs=route_refs,
                     expect_bbc_running=True,
+                    provider=ai_provider,
                     model=model,
                 )
                 res=recovery.recover(ctx)
@@ -275,12 +279,12 @@ def monitor(args):
         report={'event':event,'bbc':state,'retry_allowed':allow,
                 'keywords':[word for word in ('网络','连接','苹果','体力','羁绊','宝具','助战','识别','令咒','次数','队伍','超时','维护','闪退','手动','崩溃') if word in body],
                 'seconds_without_count_change':int(now-batch.progress) if batch.progress is not None else None}
-        logging.info('正在调用 Codex，附游戏截图 %s',bool(args.image and im is not None))
+        logging.info('正在调用 %s，附游戏截图 %s',ai_label,bool(args.image and im is not None))
         calls+=1
         if target:
             report['raid']=raid.context(target,event)
-        answer=diagnose(report,im if args.image else None)
-        logging.info('Codex %s',json.dumps(answer,ensure_ascii=False))
+        answer=diagnose(report,im if args.image else None,model=getattr(args,'model',None),provider=ai_provider)
+        logging.info('%s %s',ai_label,json.dumps(answer,ensure_ascii=False))
         if target:
             raid.record(target,event,answer)
             logging.warning('本批监控结束，请先确认 BBC 已停。手动核对目标后重新启动七树战值守。')
@@ -303,6 +307,7 @@ def main():
     p.add_argument('--retry',action='store_true')
     p.add_argument('--raid',action='store_true')
     p.add_argument('--recover',action='store_true')
+    p.add_argument('--ai-provider',choices=('codex','agy'),default=None,help='AI 引擎（默认 codex）')
     p.add_argument('--ai-full-access',action='store_true',help='仅本次自动恢复使用完全访问')
     p.add_argument('--model',type=str,default=None)
     p.add_argument('--quest',type=str,default='')

@@ -66,6 +66,7 @@ def prepare(c, options):
             "--route",name or "", "--dream-budget",str(dream),"--bbc-mode",mode,
             "--bbc-host",c["host"],"--bbc-port",str(c["port"])]
     if ai:
+        args.extend(["--ai-provider",c["ai_provider"]])
         if c["ai_full_access"]: args.append("--ai-full-access")
         args.extend(["--ai-budget",str(c["ai_budget"]),"--quest="+(c["ai_quest"].strip() or name or "")])
     if count: args.extend(["--count",str(count)])

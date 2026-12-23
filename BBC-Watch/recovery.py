@@ -1,4 +1,4 @@
-"""Autonomous AI recovery engine backed by Codex CLI for BBC-Watch."""
+"""Autonomous AI recovery engine backed by Codex CLI or Antigravity CLI for BBC-Watch."""
 from dataclasses import dataclass
 import datetime
 import json
@@ -6,11 +6,15 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-from recovery_session import CodexSession
+from recovery_session import RecoverySession, create_session
 import time
 
 BASE = Path(__file__).resolve().parent
+VALID_PROVIDERS = ('codex', 'agy')
+_RAW_PROVIDER = os.environ.get('BBC_AI_PROVIDER', 'codex').strip().lower() or 'codex'
+DEFAULT_PROVIDER = _RAW_PROVIDER if _RAW_PROVIDER in VALID_PROVIDERS else 'codex'
 DEFAULT_MODEL = os.environ.get('BBC_CODEX_MODEL', 'gpt-6.2-sol')
+DEFAULT_AGY_MODEL = os.environ.get('BBC_AGY_MODEL', '')
 BASE_W, BASE_H = 1280, 720
 FGO_PKG = 'com.bilibili.fatego'
 KEYWORDS = (
@@ -69,7 +73,8 @@ class RecoveryContext:
     fruit_budget: object | None = None
     log_refill: object | None = None
     expect_bbc_running: bool = True
-    model: str = DEFAULT_MODEL
+    provider: str = DEFAULT_PROVIDER
+    model: str | None = None
     max_steps: int = 50
     max_seconds: int = 600
     bridge_cmd: list[str] | None = None
@@ -132,6 +137,47 @@ def find_codex_exe() -> Path:
     raise FileNotFoundError('Codex CLI missing')
 
 
+def normalize_provider(provider: str | None = None) -> str:
+    value = (DEFAULT_PROVIDER if provider is None else str(provider)).strip().lower() or 'codex'
+    if value not in VALID_PROVIDERS:
+        raise ValueError(f'Unsupported AI provider: {provider!r}')
+    return value
+
+
+def provider_label(provider: str | None = None) -> str:
+    return 'Antigravity' if normalize_provider(provider) == 'agy' else 'Codex'
+
+
+def default_model(provider: str | None = None) -> str:
+    return DEFAULT_AGY_MODEL if normalize_provider(provider) == 'agy' else DEFAULT_MODEL
+
+
+def find_agy_exe() -> Path:
+    """Locate the local Antigravity CLI executable."""
+    override = os.environ.get('BBC_AGY_EXE')
+    if override:
+        exe = Path(override)
+        if not exe.is_absolute() or not exe.is_file() or exe.name.lower() not in ('agy.exe', 'agy.cmd', 'agy'):
+            raise FileNotFoundError('Invalid BBC_AGY_EXE')
+        return exe
+    local_appdata = os.environ.get('LOCALAPPDATA', '')
+    if local_appdata:
+        installed = Path(local_appdata) / 'agy/bin/agy.exe'
+        if installed.is_file():
+            return installed
+    for candidate in ('agy.exe', 'agy.cmd', 'agy'):
+        found = shutil.which(candidate)
+        if found:
+            return Path(found)
+    raise FileNotFoundError('Antigravity CLI missing')
+
+
+def find_ai_exe(provider: str | None = None) -> Path:
+    if normalize_provider(provider) == 'agy':
+        return find_agy_exe()
+    return find_codex_exe()
+
+
 def _is_opt_int(value) -> bool:
     return value is None or (isinstance(value, int) and not isinstance(value, bool))
 
@@ -159,11 +205,11 @@ class Budget:
         self.limit = limit
         self.used = 0
 
-    def take(self, log):
+    def take(self, log, provider: str = 'codex'):
         if self.used >= self.limit:
             raise RuntimeError("本次值守 AI 任务额度已用完")
         self.used += 1
-        log(f"Codex 独立恢复任务 {self.used}/{self.limit}")
+        log(f"{provider_label(provider)} 独立恢复任务 {self.used}/{self.limit}")
 
 
 class RecoveryAdapter:
@@ -477,7 +523,7 @@ class RecoveryRunner:
                 next_step="请核对当前状态和已完成局数",quest_status="unknown",steps=self.steps,
                 bbc_resumed=self.started_bbc,remaining_runs=self.ctx.remaining_runs)
         finally:
-            if isinstance(self.client,CodexSession):
+            if isinstance(self.client,RecoverySession):
                 self.client.close()
         if not result.recovered and (self.started_bbc or self.ctx.handle is not None):
             try:
@@ -568,10 +614,12 @@ class RecoveryRunner:
             if self.client is None:
                 if not self.ctx.quest_hint.strip():
                     raise RuntimeError("请先提供原关卡名称和难度")
-                self.ctx.log(f"恢复目标 {self.ctx.quest_hint} · {self.ctx.event} · {'完全访问' if self.ctx.full_access else '只读沙箱'}")
+                provider = normalize_provider(self.ctx.provider)
+                model = self.ctx.model if self.ctx.model is not None else default_model(provider)
+                self.ctx.log(f"恢复目标 {self.ctx.quest_hint} · {self.ctx.event} · {provider_label(provider)} · {'完全访问' if self.ctx.full_access else '只读沙箱'}")
                 if self.ctx.budget:
-                    self.ctx.budget.take(self.ctx.log)
-                self.client = CodexSession(find_codex_exe(),self.ctx.model,RECOVERY_PROMPT,self.ctx.check,self.ctx.max_seconds-elapsed,self.ctx.full_access)
+                    self.ctx.budget.take(self.ctx.log, provider)
+                self.client = create_session(provider,find_ai_exe(provider),model,RECOVERY_PROMPT,self.ctx.check,self.ctx.max_seconds-elapsed,self.ctx.full_access)
             decision = _validate_decision(self.client.decide(payload, img_path, history))
             self.ctx.check()
             self.lesson = str(decision.get("lesson",""))[:200]
@@ -615,7 +663,7 @@ class RecoveryRunner:
                     raise RuntimeError("无法确认原战斗")
                 if self.ctx.mode=="schedule" and decision["quest_status"]!="visible":
                     raise RuntimeError("尚未确认原地图入口")
-                if isinstance(self.client,CodexSession):
+                if isinstance(self.client,RecoverySession):
                     im,_,fgo_fg = self.adapter.capture_screen()
                     if not fgo_fg:
                         raise RuntimeError("FGO 不在前台")

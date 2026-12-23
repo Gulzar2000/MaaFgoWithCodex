@@ -209,11 +209,12 @@ def main():
     p.add_argument('--slot',type=int,help='指定喂梦火槽位 1..6')
     p.add_argument('--level',type=int,help='指定当前满羁绊等级 10..14')
     p.add_argument('--name',type=str,help='干跑测试时覆盖目标从者名称')
-    p.add_argument('--ai-recover',action='store_true',help='chain 模式启用 Codex 闭环恢复与续跑')
+    p.add_argument('--ai-recover',action='store_true',help='chain 模式启用 AI 闭环恢复与续跑')
+    p.add_argument('--ai-provider',choices=('codex','agy'),default=None,help='AI 恢复引擎（默认 codex）')
     p.add_argument('--ai-full-access',action='store_true',help='仅本次恢复任务使用完全访问且不请求批准')
-    p.add_argument('--ai-budget',type=int,default=10,help='本次全部执行段共享的 Codex 任务上限')
+    p.add_argument('--ai-budget',type=int,default=10,help='本次全部执行段共享的 AI 任务上限')
     p.add_argument('--quest',default='',help='完整关卡名称及难度，默认使用路线名')
-    p.add_argument('--ai-model',type=str,default=None,help='指定 AI 恢复模型（默认 gpt-6.2-sol）')
+    p.add_argument('--ai-model',type=str,default=None,help='指定 AI 恢复模型（codex 默认 gpt-6.2-sol，agy 默认使用 CLI 配置）')
     p.add_argument('--max-recoveries',type=int,default=3,help='每段允许的最大 AI 自动恢复次数')
     p.add_argument('--still',type=int,default=180,help='AI 监控静止阈值秒数')
     p.add_argument('--progress',type=int,default=600,help='AI 监控次数无变化阈值秒数')
@@ -334,10 +335,11 @@ def main():
     if args.action=='chain':
         import route,datetime,refill,recovery
         ai_budget=recovery.Budget(args.ai_budget)
+        ai_provider=recovery.normalize_provider(args.ai_provider)
         target=args.quest.strip() or args.route
         if args.ai_recover:
-            recovery.find_codex_exe()
-            print("Codex 恢复目标",target,"任务上限",args.ai_budget,"完全访问" if args.ai_full_access else "只读沙箱")
+            recovery.find_ai_exe(ai_provider)
+            print(f"{recovery.provider_label(ai_provider)} 恢复目标",target,"任务上限",args.ai_budget,"完全访问" if args.ai_full_access else "只读沙箱")
         budget=refill.Budget(amount,kind=fruit)
         print('跨批重进总预算',fruit_name,budget.remaining,'每次最多 1 个。BBC 批内补体另计。')
         if not args.route or not args.through or not args.batch<args.through<=len(batches):
@@ -428,7 +430,7 @@ def main():
                     _ai_recover(record,prev_seg['batch_nums'],prev_seg['last_batch_num'],recovery.RecoveryContext(
                         mode='chain',event='route_advance_failed',detail=str(exc)[:200],quest_hint=target,check=check_stop,budget=ai_budget,full_access=args.ai_full_access,
                         route_name=args.route,route_refs=refs,fruit_budget=budget,log_refill=log_refill,
-                        expect_bbc_running=False,model=args.ai_model or recovery.DEFAULT_MODEL,bridge_cmd=bridge,
+                        expect_bbc_running=False,provider=ai_provider,model=args.ai_model,bridge_cmd=bridge,
                     ),'route')
                 if state()[0]!='idle' or not o.foreground(): raise RuntimeError('游戏或 BBC 未就绪')
                 check_stop()
@@ -456,7 +458,7 @@ def main():
                     mode='chain',event='form_failed',detail=str(exc)[:200],quest_hint=target,check=check_stop,budget=ai_budget,full_access=args.ai_full_access,
                     route_name=args.route,route_refs=refs,batch_path=path,fruit_budget=budget,
                     log_refill=seg_log_refill,expect_bbc_running=False,
-                    model=args.ai_model or recovery.DEFAULT_MODEL,bridge_cmd=bridge,
+                    provider=ai_provider,model=args.ai_model,bridge_cmd=bridge,
                 ),'form')
                 subprocess.run(bridge+['form',str(path),o.SERIAL],cwd=BASE,check=True,timeout=720 if args.raid_formation else 300)
             check_stop()
@@ -490,7 +492,7 @@ def main():
                         remaining_runs=remaining,handle=original_handle,ceiling=remaining,route_name=args.route,route_refs=refs,batch_path=path,
                         batch_obj=seg['batch'],bbc_grants=seg['bbc_grants'],fruit_budget=budget,
                         log_refill=seg_log_refill,expect_bbc_running=True,
-                        model=args.ai_model or recovery.DEFAULT_MODEL,bridge_cmd=bridge,
+                        provider=ai_provider,model=args.ai_model,bridge_cmd=bridge,
                     ),'bbc_start')
                     remaining=res.remaining_runs or remaining
                 while True:
@@ -534,7 +536,7 @@ def main():
                         remaining_runs=rem_guess,ceiling=remaining,handle=cur_h,route_name=args.route,route_refs=refs,batch_path=path,
                         batch_obj=seg['batch'],bbc_grants=seg['bbc_grants'],fruit_budget=budget,
                         log_refill=seg_log_refill,expect_bbc_running=True,
-                        model=args.ai_model or recovery.DEFAULT_MODEL,bridge_cmd=bridge,
+                        provider=ai_provider,model=args.ai_model,bridge_cmd=bridge,
                     ),f'bbc_{event}')
                     if res.remaining_runs is not None:
                         observe_count(res.remaining_runs)

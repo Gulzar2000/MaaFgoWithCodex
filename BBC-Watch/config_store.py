@@ -44,7 +44,7 @@ def defaults():
     return dict(root=str(root), resource="", bbc_dir=str(bbc) if bbc.is_dir() else "",
                 bbc_exe="", host="127.0.0.1", port=25001, adb=adb, serial="", connect=True,
                 csv="", chaldea="", latest=False, teams={}, segments={}, apple="keep", start_segment=1,
-                ai_recover=False, ai_full_access=False, ai_budget=10, ai_quest="", entry=None, grand={}, dreamfire=False, ember="pause", storage="pause",
+                ai_recover=False, ai_provider="codex", ai_full_access=False, ai_budget=10, ai_quest="", entry=None, grand={}, dreamfire=False, ember="pause", storage="pause",
                 return_steps=0, third="auto", team_modes={}, stars=[], max_pages=35, max_minutes=180, direct_edit=False, desktop_alerts=True)
 
 def validate(raw):
@@ -62,6 +62,7 @@ def validate(raw):
         if not 1<=c[key]<=limit:
             raise ValueError(f"{key} 必须是 1 至 {limit} 的整数。")
     if len(c["ai_quest"])>100: raise ValueError("原关卡名称最多 100 字。")
+    if c["ai_provider"] not in ("codex","agy"): raise ValueError("AI 引擎选项无效。")
     if not c["host"].strip(): raise ValueError("请填写 BBC 地址。")
     if c["apple"] not in ("keep","gold","silver","blue","copper"): raise ValueError("苹果选项无效。")
     if not 0<=c["return_steps"]<=5: raise ValueError("回程最多五步。")
