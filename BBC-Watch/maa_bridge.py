@@ -132,6 +132,7 @@ def main():
     a._init_scale()
     if not a._on_formation_confirm_page(): raise RuntimeError('需要队伍确认页')
     if mode=='dream_fire':
+        a.dream_serial=serial
         targets=json.loads(sys.argv[4])
         dry_run='--dry-run' in sys.argv[5:]
         results=dream_fire.execute_via_maa(a,res,task,targets,dry_run=dry_run)
@@ -148,7 +149,14 @@ def main():
             return replace(self)
         f.AutoFormationFromChaldea._replace_equips=replace_with_empty
         layout=a._detect_slots_stable()
-        if not layout or any((e['grand_svt'] or e['kind']=='SUPPORT') and not a._matches(e,layout[e['slot']]) for e in a.expected):
+        # In multi-grand raids, a fully specified auxiliary grand can be
+        # selected by Maa. Keep manual slots (including the carry) pinned.
+        def pinned(e):
+            if e['kind']=='SUPPORT': return True
+            if not e['grand_svt']: return False
+            editor=a.grands.get(e['slot'])
+            return not (editor and editor.targets[0] and editor.targets[2])
+        if not layout or any(pinned(e) and not a._matches(e,layout[e['slot']]) for e in a.expected):
             raise RuntimeError('请先手动设置正确的冠位和助战位置')
         f.AutoFormationFromChaldea._try_clear_formation=lambda self:'skipped'
         node='执行自动编队'

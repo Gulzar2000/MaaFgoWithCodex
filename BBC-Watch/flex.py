@@ -28,14 +28,14 @@ def _strip_conn(page):
     return {k: v for k, v in page.items() if k not in _CONN_KEYS}
 
 
-def profiles(page, servants, batches):
+def profiles(page, servants, batches, *, raid=False):
     validate(page)
     by_sn = index_servants_by_sn(servants)
     result = []
     for batch in batches:
         ids = batch['ids']
-        if batch['team']['onFieldSvts'][2]['grandSvt'] or any(
-                row[0]=='3' and (is_manual_normal_equip(row[2]) or row[4]) for row in batch['manual']):
+        if (not raid and batch['team']['onFieldSvts'][2]['grandSvt']) or any(
+                row[0]=='3' and (is_manual_normal_equip(row[2]) or (row[4] and not raid)) for row in batch['manual']):
             raise ValueError('第三位需为普通自有从者，不可带手动礼装或形象要求')
         name = resolve_passive_third(page, by_sn, ids[:3])
         result.append(dict(page, servant_2_name=name))

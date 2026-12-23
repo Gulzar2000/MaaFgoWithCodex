@@ -30,6 +30,19 @@ def card(image,template):
             pos=int(xs[j]),int(ys[j])
         if score>best[0]:
             best=score,(79+pos[0]+crop.shape[1]//2,372+pos[1]+crop.shape[0]//2)
+    if best[0]<.90:
+        # The two-line equipped label covers the centre. Only nominate a
+        # preview when the strip below the level and the wider crop agree.
+        for width in (147,111,132,96,166):
+            scaled=cv2.resize(template,(width,round(width*template.shape[0]/template.shape[1])))
+            band=scaled[4:round(len(scaled)*.40),9:-9]
+            score,(x,y)=match(image[362:679,70:1220],band)
+            if score<.95: continue
+            x+=70
+            y+=358
+            pt=(x+band.shape[1]//2,y+len(scaled)//2)
+            if best[0]>=.70 and max(abs(a-b) for a,b in zip(pt,best[1]))<=10:
+                return score,pt
     return best
 
 def preview(image,team):
@@ -99,7 +112,25 @@ class Editor:
         key=COLUMNS[i]
         im=self.read(key)
         if card(im,self.faces[i,'list'])[0]<.90:
-            if self.marked(im,'filtered') and im[114:144,925:1016,2].mean()>150:
+            if i==0:
+                from maa_paths import RESOURCES
+                info=self.a._get_equip_info(self.targets[i]['id']) or {}
+                tag=info.get('filter_tag')
+                tpl=RESOURCES/'cn/image/EquipFaces/礼装类别筛选项'/f'{tag}.png'
+                self.click(970,130,page=key)
+                self.click(225,635,page='reset')
+                if tag and tpl.is_file():
+                    self.read('apply')
+                    if not self.a.controller.post_swipe(640,155,640,550,320).wait().succeeded:
+                        raise RuntimeError('礼装筛选回顶失败')
+                    time.sleep(1.2)
+                    marker=cv2.imdecode(np.fromfile(tpl,np.uint8),1)
+                    score,pt=match(self.read('apply')[328:524,255:1025],marker)
+                    if score>.90:
+                        self.click(255+pt[0]+marker.shape[1]//2,328+pt[1]+marker.shape[0]//2,page='apply')
+                self.click(1050,635,page='apply')
+                self.read(key)
+            elif self.marked(im,'filtered') and im[114:144,925:1016,2].mean()>150:
                 self.click(970,130)
                 self.read('reset')
                 self.click(225,635)

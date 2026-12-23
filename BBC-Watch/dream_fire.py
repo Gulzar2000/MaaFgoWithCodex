@@ -13,8 +13,8 @@ BASE_H = 720
 ROI_CLOSE_DETAIL = (0, 0, 100, 80)
 ROI_DETAIL_NAME = (900, 0, 380, 95)
 ROI_TAB_STATUS = (490, 95, 185, 70)
-ROI_DETAIL_BOND = (740, 435, 230, 85)
-ROI_DETAIL_UNLOCK_BTN = (1040, 575, 200, 60)
+ROI_DETAIL_BOND = (740, 435, 210, 110)
+ROI_DETAIL_UNLOCK_BTN = (1040, 575, 200, 90)
 
 ROI_UNLOCK_TITLE = (780, 0, 495, 85)
 ROI_UNLOCK_BACK = (0, 0, 180, 82)
@@ -215,6 +215,14 @@ class MaaDreamFireAdapter:
         self.fa.controller.post_click(px, py).wait()
 
     def long_press(self, x: int, y: int, duration: float = 0.95) -> None:
+        if getattr(self.fa,'dream_serial',None):
+            import observer as o
+            from bbc_shared.viewport import infer_viewport_pil
+            if o.SERIAL!=self.fa.dream_serial or not o.foreground() or not self.on_confirm_page():
+                raise RuntimeError('梦火长按前设备或页面变化')
+            px,py=infer_viewport_pil(o.frame()).map_point(x,y,1280,720)
+            o.adb(f'shell:input swipe {px} {py} {px-1} {py+1} {max(1600,int(duration*1000))}')
+            return
         px, py = self._scaled_point(x, y)
         self.fa.controller.post_touch_down(px, py, 0, 1).wait()
         try:
@@ -279,11 +287,14 @@ class DreamFireRunner:
         if hits is None:
             raise RuntimeError('未能打开从者详情页')
         close_hit, tab_hit = hits
-        if not _find_entry(self.adapter.ocr(img, ROI_DETAIL_BOND), '牵绊等级'):
+        def bond_visible(frame):
+            entries=self.adapter.ocr(frame, ROI_DETAIL_BOND)
+            return _find_entry(entries,'牵绊等级') or parse_bond_ratio([e[0] for e in entries])
+        if not bond_visible(img):
             self.adapter.click(*self._to_base_point(img, tab_hit[2]))
             img2, bond_hit = self._poll_until(
                 4.0,
-                lambda im: _find_entry(self.adapter.ocr(im, ROI_DETAIL_BOND), '牵绊等级'),
+                bond_visible,
             )
             if bond_hit is None:
                 raise RuntimeError('从者详情页未能切换到「能力」标签')
@@ -576,9 +587,9 @@ def execute_via_maa(formation_action, res, tasker, targets: list[dict], dry_run:
         }
     ):
         raise RuntimeError('无法注册梦火执行节点')
-    detail = tasker.post_task(node).wait().get()
+    job = tasker.post_task(node).wait()
     if outcome['error'] is not None:
         raise outcome['error']
-    if outcome['results'] is None or (detail is not None and not detail.succeeded):
+    if outcome['results'] is None or not job.succeeded:
         raise RuntimeError('喂梦火任务执行失败')
     return outcome['results']

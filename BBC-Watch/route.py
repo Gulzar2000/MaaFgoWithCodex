@@ -49,6 +49,9 @@ def teach(name,step):
 
 def load(name, *, allow_direct=False):
     path=directory(name)
+    if (path/'raid-map.png').exists():
+        import raid_entry
+        return raid_entry.load(path)
     refs={}
     for step,(rects,_) in STEPS.items():
         # Daily quests can go straight from a verified map entry to support.
@@ -86,6 +89,9 @@ def matches(im,step,refs,offset=0):
     return True
 
 def target(im,step,refs):
+    if 'raid' in refs and step in ('quest','support'):
+        import raid_entry
+        return raid_entry.target(normalized(im),step,refs['raid'])
     x,y=STEPS[step][1]
     if step!='support': return (x,y) if matches(im,step,refs) else None
     import cv2,numpy as np
@@ -123,7 +129,7 @@ def formation(im):
     for name,x in [('配置变更',194),('开始任务',1101)]:
         template=_formation_template(name)
         region=frame[632:720,x-15:x+template.shape[1]+15]
-        if cv.matchTemplate(region,template,cv2.TM_CCOEFF_NORMED).max()<.85: return False
+        if cv2.matchTemplate(region,template,cv2.TM_CCOEFF_NORMED).max()<.85: return False
     return True
 
 def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=False,sell_unlocked=False,check=lambda:None):
@@ -164,6 +170,19 @@ def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=Fals
                     break
                 continue
             selected=target(im,step,refs)
+            if step=='quest' and not selected and 'raid' in refs:
+                import raid_entry
+                point=raid_entry.target(norm,'map',refs['raid'])
+                if point:
+                    time.sleep(.5)
+                    fresh=o.frame()
+                    if raid_entry.target(normalized(fresh),'map',refs['raid'])==point:
+                        refill.guard()
+                        x,y=infer_viewport_pil(fresh).map_point(*point,932,524)
+                        check()
+                        o.adb(f'shell:input tap {x} {y}')
+                        time.sleep(1.5)
+                    continue
             if step=='support' and not selected and support_page(norm,refs):
                 time.sleep(.6)
                 fresh=o.frame()

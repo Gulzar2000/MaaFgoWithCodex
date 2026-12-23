@@ -44,6 +44,13 @@ def seen(im,*keys):
     return True
 
 def guard():
+    import bbc
+    if bbc.get_mode()=='tcp':
+        state,_,_,status,_,_=bbc._tcp_snapshot()
+        bbc._check_tcp_device(status)
+        if state!='idle' or not o.foreground():
+            raise RuntimeError('BBC TCP 或游戏前台发生变化')
+        return
     s,_,h=o.observe()
     if s!='alive' or o.button(h)[0]!='idle' or not o.foreground():
         raise RuntimeError('BBC 或游戏前台发生变化')

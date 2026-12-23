@@ -198,6 +198,9 @@ def main():
     p.add_argument('--resume-loot',action='store_true',help='仅从起始批已完成、BBC 已空闲的战利品页继续，跳过起始批')
     p.add_argument('--step',choices=['loot','exit','quest','confirm','support'])
     p.add_argument('--through',type=int)
+    p.add_argument('--completed-through',type=int,help='首批已确认完成至第几局，保留批末里程碑')
+    p.add_argument('--verify-initial',action='store_true',help='首批已组好，先复核队伍')
+    p.add_argument('--raid-formation',action='store_true',help='多冠位，自有副冠位需指定两张礼装，沿用游戏形象')
     p.add_argument('--csv',type=Path,default=CSV)
     p.add_argument('--batch',type=int)
     p.add_argument('--count',type=int)
@@ -210,7 +213,7 @@ def main():
     p.add_argument('--ai-full-access',action='store_true',help='仅本次恢复任务使用完全访问且不请求批准')
     p.add_argument('--ai-budget',type=int,default=10,help='本次全部执行段共享的 Codex 任务上限')
     p.add_argument('--quest',default='',help='完整关卡名称及难度，默认使用路线名')
-    p.add_argument('--ai-model',type=str,default=None,help='指定 AI 恢复模型（默认 gpt-6.3-astra）')
+    p.add_argument('--ai-model',type=str,default=None,help='指定 AI 恢复模型（默认 gpt-6.2-sol）')
     p.add_argument('--max-recoveries',type=int,default=3,help='每段允许的最大 AI 自动恢复次数')
     p.add_argument('--still',type=int,default=180,help='AI 监控静止阈值秒数')
     p.add_argument('--progress',type=int,default=600,help='AI 监控次数无变化阈值秒数')
@@ -219,6 +222,10 @@ def main():
     import bbc
     bbc.add_transport_args(p)
     args=p.parse_args()
+    if args.completed_through is not None or args.raid_formation or args.verify_initial:
+        if args.action!='chain' or args.resume_loot or args.count is not None:
+            p.error('仅支持正常 chain')
+    if args.raid_formation and not args.flex_third: p.error('需要 --flex-third')
     bbc.apply_transport_args(args)
     if args.flex_third and args.action!='chain': p.error('--flex-third 仅用于 chain')
     if args.sell_unlocked and args.action not in ('chain','reenter'): p.error('--sell-unlocked 限 chain/reenter')
@@ -336,11 +343,32 @@ def main():
         if not args.route or not args.through or not args.batch<args.through<=len(batches):
             p.error('指定 --route 和 --through 结束批次')
         refs=route.load(args.route,allow_direct=True) if args.sell_unlocked else route.load(args.route)
-        selected,counts,segments=route_segments(batches,args.batch,args.through,args.dream_budget,args.flex_third,args.count)
+        if args.raid_formation:
+            selected=batches[args.batch-1:args.through]
+            for row in selected:
+                if row['ids'][:2]!=b['ids'][:2] or row['manual'][:2]!=b['manual'][:2] or row['ids'][1]:
+                    raise ValueError('固定主攻或助战发生变化')
+                slots=row['team']['onFieldSvts']+row['team']['backupSvts']
+                for pos,name,ce,grand,form in row['manual'][2:]:
+                    targets=slots[int(pos)-1].get('grandTargets')
+                    if is_manual_normal_equip(ce) or (grand and not (targets and targets[0] and targets[2])):
+                        raise ValueError('副冠位或普通礼装需要手动设置')
+                    if form: print('沿用游戏形象，请核对',name,form)
+            counts=[row['count'] for row in selected]
+            segments=items.build_segments(selected,counts,args.dream_budget,allow_merge=False,start_batch=args.batch)
+            for segment in segments:
+                segment['bbc_grants']=[0]*6
+        else:
+            selected,counts,segments=route_segments(batches,args.batch,args.through,args.dream_budget,args.flex_third,args.count)
+        if args.completed_through is not None:
+            if not b['start']<=args.completed_through<b['end']: p.error('已完成局数不在首批内')
+            delta=args.completed_through-b['start']+1
+            counts[0]-=delta
+            segments[0]['count']-=delta
         if args.flex_third:
             import flex
             sync=flex.Sync(bbc,directory)
-            pages=flex.profiles(sync.original,sync.servants,selected)
+            pages=flex.profiles(sync.original,sync.servants,selected,raid=args.raid_formation)
             print('BBC 将按批同步第三位',[page[flex.THIRD] for page in pages],'原策略备份',sync.directory/'original.json')
         subprocess.run(bridge+['check',str(directory)],cwd=BASE,check=True,timeout=180)
         log=directory/'history.jsonl'
@@ -419,7 +447,8 @@ def main():
             path=directory/f'{first_num:03}.json'
             if json.loads(path.read_text(encoding='utf8'))!=batches[first_num-1]: raise RuntimeError('批次文件变化')
             try:
-                subprocess.run(bridge+['form',str(path),o.SERIAL],cwd=BASE,check=True,timeout=300)
+                mode='verify' if seg_idx==0 and (args.completed_through is not None or args.verify_initial) else 'form'
+                subprocess.run(bridge+[mode,str(path),o.SERIAL],cwd=BASE,check=True,timeout=720 if args.raid_formation else 300)
             except Exception as exc:
                 if not args.ai_recover: raise
                 import recovery
@@ -429,8 +458,12 @@ def main():
                     log_refill=seg_log_refill,expect_bbc_running=False,
                     model=args.ai_model or recovery.DEFAULT_MODEL,bridge_cmd=bridge,
                 ),'form')
-                subprocess.run(bridge+['form',str(path),o.SERIAL],cwd=BASE,check=True,timeout=300)
+                subprocess.run(bridge+['form',str(path),o.SERIAL],cwd=BASE,check=True,timeout=720 if args.raid_formation else 300)
             check_stop()
+            # Unmerged raid segments handle all milestones after completion.
+            if args.raid_formation:
+                if not bbc.is_tcp_handle(state()[2]) or bbc.tcp_call('get_settings')['apple_type'] not in ('gold','silver','blue','copper'):
+                    raise RuntimeError('需确认 TCP 和苹果类型')
             items.set_fire(bbc,seg['batch'],seg['bbc_grants'])
             record(batch_ref,seg['count'],'pending')
             if not (args.ai_recover or args.sell_unlocked):
@@ -467,6 +500,13 @@ def main():
                     rc,event,body=bbc.wait_with_monitor(cur_h,43200,still_limit=args.still,progress_limit=args.progress,detect_full=args.sell_unlocked,on_count=observe_count if args.ai_recover else None)
                     if rc==0: break
                     check_stop()
+                    if args.raid_formation and event=='halt' and '从者羁绊满级大于等于10级' in body:
+                        if remaining!=1 or not seg['batch']['levels']:
+                            raise RuntimeError('非预期羁绊达标，请核对实际已完成局数')
+                        import raid_entry
+                        raid_entry.finish_bond(route.directory(args.route),refs,check_stop)
+                        record(batch_ref,seg['count'],'bond_result')
+                        break
                     if remaining==0: raise RuntimeError('剩余为零但没有完成凭据，请人工核对')
                     if event=='inventory' and args.sell_unlocked:
                         import burn

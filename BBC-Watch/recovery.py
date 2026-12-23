@@ -10,7 +10,7 @@ from recovery_session import CodexSession
 import time
 
 BASE = Path(__file__).resolve().parent
-DEFAULT_MODEL = os.environ.get('BBC_CODEX_MODEL', 'gpt-6.3-astra')
+DEFAULT_MODEL = os.environ.get('BBC_CODEX_MODEL', 'gpt-6.2-sol')
 BASE_W, BASE_H = 1280, 720
 FGO_PKG = 'com.bilibili.fatego'
 KEYWORDS = (
@@ -99,6 +99,24 @@ class RecoveryResult:
 
 def find_codex_exe() -> Path:
     """Locate the local Codex CLI executable without invoking npm wrappers."""
+    override = os.environ.get('BBC_CODEX_EXE')
+    if override:
+        exe = Path(override)
+        if not exe.is_absolute() or not exe.is_file() or exe.name.lower() != 'codex.exe':
+            raise FileNotFoundError('Invalid BBC_CODEX_EXE')
+        return exe
+    if os.name=='nt':
+        try:
+            installed=subprocess.run(
+                ['powershell.exe','-NoProfile','-Command',
+                 '(Get-AppxPackage -Name OpenAI.Codex | Select-Object -First 1).InstallLocation'],
+                capture_output=True, text=True, timeout=8, creationflags=subprocess.CREATE_NO_WINDOW)
+            base=Path(installed.stdout.strip())
+            desktop=base/'app/resources/codex.exe'
+            if base.is_absolute() and desktop.is_file():
+                return desktop
+        except (OSError, subprocess.TimeoutExpired, UnicodeError):
+            pass
     appdata = os.environ.get('APPDATA', '')
     if appdata:
         default = (
