@@ -46,6 +46,7 @@ class FlexTests(unittest.TestCase):
             with self.subTest(key=key,value=value), self.assertRaises(ValueError):
                 flex.validate({**self.page,'round1_'+key:value})
 
+    @patch("live_log._launch", new=lambda: (lambda data: None, lambda: None))
     def test_chain_orders_sync_before_reentry(self):
         events=[]
         def execute(action,*args):

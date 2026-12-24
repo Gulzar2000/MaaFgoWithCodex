@@ -1,6 +1,7 @@
 """Generate local Chaldea documents and run a single explicit batch."""
 from pathlib import Path
 import items
+import live_log
 import argparse, io, json, subprocess, sys, hashlib
 import _shared
 
@@ -402,6 +403,11 @@ def main():
             if extra is not None: entry.append(extra)
             with log.open('a',encoding='utf8') as f:
                 print(json.dumps(entry,ensure_ascii=False),file=f)
+            if status=='complete':
+                panel.complete()
+            elif status!='remaining':
+                label=live_log.event_label(status)
+                panel.show(label,f'{label} {extra or ""}',error=status=='ai_recover_fail')
             print('路线记录',args.route,'批次',batch_ref,status,n,flush=True)
         from scheduler import Step, dispatch
         def check_stop():
@@ -412,6 +418,12 @@ def main():
                 raise RuntimeError('已在安全边界停止，请核对历史记录。')
 
         def run_segment(seg_idx,seg):
+            first,last_num=seg['first_batch_num'],seg['last_batch_num']
+            label=str(first) if first==last_num else f'{first}–{last_num}'
+            end=batches[last_num-1]['end'] if args.count is None else sum(counts[:seg_idx+1])
+            panel.begin(f'第 {label} / {len(batches)} 批',end,seg['count'])
+            if seg_idx:
+                panel.show('正在重进关卡')
             if args.flex_third and seg_idx==0:
                 sync.apply(args.batch,pages[0])
             if seg_idx>0:
@@ -466,10 +478,12 @@ def main():
                     type(live_count)!=int or not 1<=live_count<=seg['count']):
                     raise RuntimeError('当前战斗或局数不匹配，禁止接管')
                 record(batch_ref,first_num,'ai_attached',{'remaining':live_count})
+                panel.remaining(live_count)
                 print('AI 恢复已启用，接管当前批次剩余',live_count,'局',flush=True)
             try:
                 if not attaching:
                     mode='verify' if seg_idx==0 and (args.completed_through is not None or args.verify_initial) else 'form'
+                    panel.show('正在核对编队' if mode=='verify' else '正在编队')
                     subprocess.run(bridge+[mode,str(path),o.SERIAL],cwd=BASE,check=True,timeout=720 if args.raid_formation else 300)
             except Exception as exc:
                 if not args.ai_recover: raise
@@ -563,7 +577,11 @@ def main():
                         launch_count=remaining
             record(batch_ref,seg['count'],'complete')
             return Step.NEXT
-        dispatch(segments,1 if args.resume_loot else 0,run_segment,check_stop)
+        total=batches[-1]['end'] if args.count is None else sum(counts)
+        title=args.route+(' · AI 恢复'+('不限次' if args.ai_unlimited else '已启用') if args.ai_recover else '')
+        with live_log.window(title,total) as panel:
+            dispatch(segments,1 if args.resume_loot else 0,run_segment,check_stop)
+            panel.finish(True)
         return
     if state()[0]!='idle' or not o.foreground(): raise RuntimeError('需要 BBC 空闲、游戏在前台队伍确认页')
     if args.action=='grand':
@@ -576,7 +594,12 @@ def main():
         if input(f'确认启动 {count} 次请输入 RUN > ')!='RUN': return
         subprocess.run(bridge+['verify',str(path),o.SERIAL],cwd=BASE,check=True,timeout=120)
         items.set_fire(bbc,b,[0]*6)
-        sys.exit(execute('run',count,43200))
+        with live_log.window('单批刷本',count) as panel:
+            panel.begin(f'第 {args.batch} 批',count,count)
+            rc=execute('run',count,43200)
+            if rc==0: panel.complete()
+            panel.finish(rc==0)
+        sys.exit(rc)
 
 if __name__=='__main__': main()
 

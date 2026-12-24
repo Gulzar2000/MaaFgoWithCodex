@@ -5,6 +5,7 @@ import json, re, subprocess, time
 from pathlib import Path
 from adb_viewport import endpoint
 import _shared
+import live_log
 
 _shared.ensure()
 from bbc_shared.bbc_profile import is_bbc_complete_message, validate_bbc_team_dict
@@ -173,6 +174,7 @@ class BBC:
             if s["device_running"]:
                 if s.get("task_name")!="FGObattle": raise BBCError("检测到非战斗任务。")
                 if not began: started()
+                live_log.remaining((s.get('battle_settings') or {}).get('run_times'))
                 began=True
                 halted=None
                 if now-last_watch>=5 and getattr(observer,"live_watch",None) is not None:

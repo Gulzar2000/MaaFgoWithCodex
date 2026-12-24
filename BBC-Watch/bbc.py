@@ -2,6 +2,7 @@
 import argparse, ctypes as c, json, os, re, subprocess, sys, time
 from ctypes import wintypes as w
 import _shared
+import live_log
 
 _shared.ensure()
 from bbc_shared.adb_util import validate_local_endpoint
@@ -215,6 +216,9 @@ def state():
 
 
 def report(s, body, h, extra=None):
+    panel=live_log.current()
+    if panel and body:
+        panel.show('BBC 提示',body,error=s not in ('complete','running','idle'))
     payload = dict(state=s, message=body, hwnd=h)
     if extra:
         payload.update(extra)
@@ -315,6 +319,7 @@ def _tcp_wait(h, timeout):
             if task and task != 'FGObattle':
                 report('halt', f'其他任务运行中 {task}', h)
                 return 2
+            live_log.remaining(_tcp_run_times(status))
             began = True
             halted_since = None
             idle_since = None
@@ -387,6 +392,7 @@ def _tcp_wait_with_monitor(h, timeout, still_limit=180, progress_limit=600, dete
                 return 2, 'halt', f'其他任务运行中 {task}'
             began = True
             halted_since = None
+            live_log.remaining(counter)
             if on_count: on_count(counter)
             event = batch.observe('running', h, counter, now, progress_limit)
             im = None
@@ -800,6 +806,13 @@ def main():
     apply_transport_args(a)
     if a.action not in ('status', 'wait', 'stop'):
         mutex = lock()
+    if a.action=='run' and a.count:
+        with live_log.window('BBC 刷本',a.count) as panel:
+            panel.begin('单次任务',a.count,a.count)
+            rc=execute(a.action,a.count,a.timeout)
+            if rc==0: panel.complete()
+            panel.finish(rc==0)
+            return rc
     return execute(a.action, a.count, a.timeout, connect_mumu_path=a.mumu_path, connect_mumu_index=a.mumu_index)
 
 

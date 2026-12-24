@@ -10,6 +10,7 @@ from vision import Vision,BattleObserver
 from team_files import describe,runtime_team
 from formation_changer import FormationChanger,InventoryFull,Halt
 import ember_handler,items
+import live_log
 
 def progress(path=PROGRESS):
     return read_json(path) if path.exists() else {}
@@ -90,6 +91,10 @@ class Engine:
     def save(self,phase,note="",**other):
         self.p.update(phase=phase,note=note,**other)
         write_json(self.path,self.p)
+        panel=live_log.current()
+        if panel:
+            if phase=='return': panel.complete()
+            if note: panel.show(note.split('，')[0],note,error=phase in ('audit','interrupted'))
         if note: self.log(note)
 
     def check(self):
@@ -157,7 +162,9 @@ class Engine:
         for group in groups:
             describe(self.c,group,True)
         if p["phase"]=="map" or not one: self.bbc.prepare()
-        self.execute(one)
+        with live_log.window('多策略排班',sum(seg.count for seg in self.s.segments)) as panel:
+            self.execute(one)
+            panel.finish(self.p['phase']=='done' or (one and self.p['phase']=='map'),self.p.get('note',''))
 
     def full(self,remaining):
         self.save("full",ember_handler.handle(self.c,remaining))
@@ -196,6 +203,9 @@ class Engine:
             if i!=p["index"]:
                 raise Halt("段号与进度不一致。")
             n=seg.count-p["completed"]
+            panel=live_log.current()
+            if panel:
+                panel.begin(f'第 {i+1} / {len(self.s.segments)} 段',sum(x.count for x in self.s.segments[:i+1]),n)
             self.log(f"第 {i+1} 段 · 第 {seg.key} 局 · {seg.team} · 剩余 {n} 局")
             if p["phase"] not in ("map","after","advance"): raise Halt(f"需要先处理 {p['phase']} 状态。")
             if p["phase"]=="map":

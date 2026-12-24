@@ -92,6 +92,7 @@ class UnifiedTests(unittest.TestCase):
                 app.handle(dict(req,op="route_start",ack=token))
             worker.assert_not_called()
 
+    @patch("live_log._launch", new=lambda: (lambda data: None, lambda: None))
     def test_route_gui_request_executes_cli_plan_and_records_history(self):
         import bbc,observer,route,sys,os
         job=route_job.prepare(self.c,self.params)

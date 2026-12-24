@@ -32,6 +32,7 @@ class ControlTests(unittest.TestCase):
         im.paste('black',(566,131,577,146))
         self.assertFalse(route.matches(im,'quest',refs))
         with self.assertRaises(ValueError): route.directory('../abc')
+    @patch("live_log._launch", new=lambda: (lambda data: None, lambda: None))
     def test_chain(self):
         import csv
         with tempfile.TemporaryDirectory() as d:
@@ -62,6 +63,7 @@ class ControlTests(unittest.TestCase):
                 run.return_value=2
                 with self.assertRaises(RuntimeError): rotation.main()
                 run.assert_called_once()
+    @patch("live_log._launch", new=lambda: (lambda data: None, lambda: None))
     def test_chain_dream_merge_and_inter_batch_feed(self):
         import csv, json
         with tempfile.TemporaryDirectory() as d:

@@ -389,6 +389,7 @@ class RecoveryTests(unittest.TestCase):
             self.assertEqual(watch.monitor(args), 0)
             rec.assert_called_once()
 
+    @patch("live_log._launch", new=lambda: (lambda data: None, lambda: None))
     def test_chain_ai_recover_integration(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / 'input.csv'
