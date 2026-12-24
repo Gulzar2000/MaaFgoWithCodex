@@ -132,11 +132,46 @@ def formation(im):
         if cv2.matchTemplate(region,template,cv2.TM_CCOEFF_NORMED).max()<.85: return False
     return True
 
+FRIEND_BOXES = {
+    'prompt': (326,119,606,179),
+    'end': (177,427,304,469),
+    'request': (589,426,766,470),
+}
+
+@lru_cache(None)
+def _friend_crop(key):
+    with Image.open(Path(__file__).with_name('friend_ui')/(key+'.png')) as src:
+        return src.convert('RGB')
+
+def friend_prompt(frame):
+    """Normalized CN results screen. Never use the changing player card."""
+    for key,box in FRIEND_BOXES.items():
+        delta=ImageChops.difference(frame.crop(box),_friend_crop(key))
+        if max(ImageStat.Stat(delta).mean)>10 or sum(delta.convert('L').histogram()[70:])>100:
+            return False
+    return True
+
+def decline_friend(im,check=lambda:None):
+    if not friend_prompt(normalized(im)):
+        return False
+    time.sleep(.45)
+    check()
+    fresh=o.frame()
+    if fresh.size!=im.size or not friend_prompt(normalized(fresh)):
+        return False
+    check()
+    refill.guard()
+    x,y=infer_viewport_pil(fresh).map_point(240,448,932,524)
+    o.adb(f'shell:input tap {x} {y}')
+    print('结算后好友申请页已点击左侧「结束」',flush=True)
+    return True
+
 def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=False,sell_unlocked=False,check=lambda:None):
     budget=budget if budget is not None else refill.Budget()
     if budget.pending: raise RuntimeError('上次补体结果不明')
     if budget.remaining and record is None: raise ValueError('缺少补体记录')
-    if start not in ('loot','quest'): raise ValueError(start)
+    if start not in ('loot','exit','quest'): raise ValueError(start)
+    declined=False
     for step in list(STEPS)[list(STEPS).index(start):]:
         until=time.monotonic()+25
         scrolls=0
@@ -148,6 +183,19 @@ def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=Fals
             except BlankFrame:
                 time.sleep(.3)
                 continue
+            if step in ('exit','quest') and not declined and friend_prompt(norm):
+                try:
+                    declined=decline_friend(im,check)
+                except BlankFrame:
+                    continue
+                if declined:
+                    until=time.monotonic()+25
+                    time.sleep(1.4)
+                continue
+            if step=='exit' and declined and target(im,'quest',refs):
+                # Some battles return straight to the list. Quest selection
+                # still requires its own two matching observations.
+                break
             if sell_unlocked:
                 import burn
                 if burn.overflow(im):

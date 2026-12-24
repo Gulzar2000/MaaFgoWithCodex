@@ -1707,13 +1707,17 @@ class AutoFormationFromChaldea(CustomAction):
             }
         }
         rarity = int(servant.get("rarity", 0))
-        if 1 <= rarity <= 5:
+        if 1 <= rarity <= 5 and servant.get("class") != "shielder":
             override["自动编队-筛选星级"] = {
                 "recognition": {"param": {"template": f"整理礼物盒/{rarity}星未选中.png"}}
             }
         else:
-            # 0 星从者没有对应筛选按钮，只按职阶筛选。
-            override["自动编队-筛选星级"] = {"recognition": "DirectHit"}
+            # 玛修的星级随主线进度变化，不能按资料库的初始星级筛选。
+            # 0 星从者也没有对应筛选按钮。
+            override["自动编队-筛选星级"] = {
+                "recognition": "DirectHit",
+                "action": "DoNothing",
+            }
         self.context.override_pipeline(override)
         if not self._run_pipeline("自动编队-筛选准备"):
             return False

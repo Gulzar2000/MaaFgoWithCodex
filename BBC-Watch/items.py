@@ -100,9 +100,11 @@ def set_fire(bbc,batch,values):
     if len(values)!=6 or any(isinstance(x,bool) or not isinstance(x,int) or not 0<=x<=5 for x in values):
         raise ValueError('梦火次数非法')
     support=batch['ids'].index('')
-    if support not in (0,1) or values[support]: raise RuntimeError('仅支持第一或第二位助战且助战额度必须为零')
+    if support not in (0,1,2) or values[support]: raise RuntimeError('助战必须在前排且额度必须为零')
     s,_,h=bbc.state()
     if s!='idle': raise RuntimeError('BBC 未空闲')
+    if support==2 and (any(values) or not (isinstance(h,str) and h.startswith('tcp://'))):
+        raise RuntimeError('第三位助战仅支持 TCP 段间喂梦火，段中额度必须为零')
     if isinstance(h,str) and h.startswith('tcp://'):
         if not any(values):
             print('BBC TCP 模式跳过梦火面板改写（本段梦火上限全为 0，请确认 BBC 梦火上限已清零）',flush=True)

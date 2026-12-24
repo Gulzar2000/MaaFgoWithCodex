@@ -196,6 +196,7 @@ def main():
     p.add_argument('--copper-budget',type=int,default=0,help='重进赤铜果实总数，每个 10 AP')
     p.add_argument('--route')
     p.add_argument('--resume-loot',action='store_true',help='仅从起始批已完成、BBC 已空闲的战利品页继续，跳过起始批')
+    p.add_argument('--attach-running',action='store_true',help='接管已核实的当前 TCP 战斗，仅监控首批剩余局数')
     p.add_argument('--step',choices=['loot','exit','quest','confirm','support'])
     p.add_argument('--through',type=int)
     p.add_argument('--completed-through',type=int,help='首批已确认完成至第几局，保留批末里程碑')
@@ -210,6 +211,7 @@ def main():
     p.add_argument('--level',type=int,help='指定当前满羁绊等级 10..14')
     p.add_argument('--name',type=str,help='干跑测试时覆盖目标从者名称')
     p.add_argument('--ai-recover',action='store_true',help='chain 模式启用 AI 闭环恢复与续跑')
+    p.add_argument('--ai-unlimited',action='store_true',help='取消本次轮换的 AI 恢复任务总次数和每段次数限制')
     p.add_argument('--ai-provider',choices=('codex','agy'),default=None,help='AI 恢复引擎（默认 codex）')
     p.add_argument('--ai-full-access',action='store_true',help='仅本次恢复任务使用完全访问且不请求批准')
     p.add_argument('--ai-budget',type=int,default=10,help='本次全部执行段共享的 AI 任务上限')
@@ -223,6 +225,9 @@ def main():
     import bbc
     bbc.add_transport_args(p)
     args=p.parse_args()
+    if args.attach_running and (args.action!='chain' or not args.ai_recover or args.resume_loot or
+            args.flex_third or args.count is not None or args.completed_through is not None or args.verify_initial):
+        p.error('接管运行中战斗需要普通 chain --ai-recover')
     if args.completed_through is not None or args.raid_formation or args.verify_initial:
         if args.action!='chain' or args.resume_loot or args.count is not None:
             p.error('仅支持正常 chain')
@@ -334,12 +339,12 @@ def main():
         return
     if args.action=='chain':
         import route,datetime,refill,recovery
-        ai_budget=recovery.Budget(args.ai_budget)
+        ai_budget=recovery.Budget(None if args.ai_unlimited else args.ai_budget)
         ai_provider=recovery.normalize_provider(args.ai_provider)
         target=args.quest.strip() or args.route
         if args.ai_recover:
             recovery.find_ai_exe(ai_provider)
-            print(f"{recovery.provider_label(ai_provider)} 恢复目标",target,"任务上限",args.ai_budget,"完全访问" if args.ai_full_access else "只读沙箱")
+            print(f"{recovery.provider_label(ai_provider)} 恢复目标",target,"任务上限",ai_budget.limit or '不限',"完全访问" if args.ai_full_access else "只读沙箱")
         budget=refill.Budget(amount,kind=fruit)
         print('跨批重进总预算',fruit_name,budget.remaining,'每次最多 1 个。BBC 批内补体另计。')
         if not args.route or not args.through or not args.batch<args.through<=len(batches):
@@ -353,7 +358,7 @@ def main():
                 slots=row['team']['onFieldSvts']+row['team']['backupSvts']
                 for pos,name,ce,grand,form in row['manual'][2:]:
                     targets=slots[int(pos)-1].get('grandTargets')
-                    if is_manual_normal_equip(ce) or (grand and not (targets and targets[0] and targets[2])):
+                    if is_manual_normal_equip(ce) or (grand and not (targets and targets[2])):
                         raise ValueError('副冠位或普通礼装需要手动设置')
                     if form: print('沿用游戏形象，请核对',name,form)
             counts=[row['count'] for row in selected]
@@ -441,39 +446,54 @@ def main():
                     record(prev_seg['batch_nums'],prev_seg['last_batch_num'],'dream_pending',prev_seg['post_feed'])
                     subprocess.run(bridge+['dream_fire',str(prev_path),o.SERIAL,json.dumps(prev_seg['post_feed'],ensure_ascii=False)],cwd=BASE,check=True,timeout=300)
                     record(prev_seg['batch_nums'],prev_seg['last_batch_num'],'dream_complete',prev_seg['post_feed'])
-            if state()[0]!='idle' or not o.foreground(): raise RuntimeError('游戏或 BBC 未就绪')
+            attaching=args.attach_running and seg_idx==0
+            if not attaching and (state()[0]!='idle' or not o.foreground()): raise RuntimeError('游戏或 BBC 未就绪')
             first_num=seg['first_batch_num']
             batch_ref=first_num if len(seg['batch_nums'])==1 else seg['batch_nums']
             def seg_log_refill(event,left):
                 record(batch_ref,first_num,event,{'remaining':left})
             path=directory/f'{first_num:03}.json'
             if json.loads(path.read_text(encoding='utf8'))!=batches[first_num-1]: raise RuntimeError('批次文件变化')
+            if attaching:
+                last=json.loads(log.read_text(encoding='utf8').splitlines()[-1])
+                if last[1:]!=[args.route,batch_ref,seg['count'],'pending']:
+                    raise RuntimeError('没有对应批次的运行记录')
+                s,_,handle,status,_,_=bbc._tcp_snapshot()
+                bbc._check_tcp_device(status)
+                live_count=bbc._tcp_run_times(status)
+                if (s!='running' or state()[2]!=handle or not o.foreground() or
+                    status.get('task_name')!='FGObattle' or not status.get('device_running') or
+                    type(live_count)!=int or not 1<=live_count<=seg['count']):
+                    raise RuntimeError('当前战斗或局数不匹配，禁止接管')
+                record(batch_ref,first_num,'ai_attached',{'remaining':live_count})
+                print('AI 恢复已启用，接管当前批次剩余',live_count,'局',flush=True)
             try:
-                mode='verify' if seg_idx==0 and (args.completed_through is not None or args.verify_initial) else 'form'
-                subprocess.run(bridge+[mode,str(path),o.SERIAL],cwd=BASE,check=True,timeout=720 if args.raid_formation else 300)
+                if not attaching:
+                    mode='verify' if seg_idx==0 and (args.completed_through is not None or args.verify_initial) else 'form'
+                    subprocess.run(bridge+[mode,str(path),o.SERIAL],cwd=BASE,check=True,timeout=720 if args.raid_formation else 300)
             except Exception as exc:
                 if not args.ai_recover: raise
                 import recovery
                 _ai_recover(record,batch_ref,first_num,recovery.RecoveryContext(
                     mode='chain',event='form_failed',detail=str(exc)[:200],quest_hint=target,check=check_stop,budget=ai_budget,full_access=args.ai_full_access,
-                    route_name=args.route,route_refs=refs,batch_path=path,fruit_budget=budget,
+                    route_name=args.route,route_refs=refs,batch_path=path,batch_obj=seg['batch'],fruit_budget=budget,
                     log_refill=seg_log_refill,expect_bbc_running=False,
                     provider=ai_provider,model=args.ai_model,bridge_cmd=bridge,
                 ),'form')
-                subprocess.run(bridge+['form',str(path),o.SERIAL],cwd=BASE,check=True,timeout=720 if args.raid_formation else 300)
             check_stop()
             # Unmerged raid segments handle all milestones after completion.
             if args.raid_formation:
                 if not bbc.is_tcp_handle(state()[2]) or bbc.tcp_call('get_settings')['apple_type'] not in ('gold','silver','blue','copper'):
                     raise RuntimeError('需确认 TCP 和苹果类型')
-            items.set_fire(bbc,seg['batch'],seg['bbc_grants'])
-            record(batch_ref,seg['count'],'pending')
+            if not attaching:
+                items.set_fire(bbc,seg['batch'],seg['bbc_grants'])
+                record(batch_ref,seg['count'],'pending')
             if not (args.ai_recover or args.sell_unlocked):
                 if execute('run',seg['count'],43200)!=0: raise RuntimeError('BBC 未正常结束，禁止自动重跑')
             else:
                 import recovery
                 recoveries=0
-                remaining=launch_count=seg['count']
+                remaining=launch_count=live_count if attaching else seg['count']
                 local_retries=0
                 def observe_count(value):
                     nonlocal remaining
@@ -484,7 +504,7 @@ def main():
                         remaining=value
                         record(batch_ref,first_num,"remaining",{"remaining":value})
                 original_handle=state()[2]
-                if execute('start',remaining,43200)!=0:
+                if not attaching and execute('start',remaining,43200)!=0:
                     if not args.ai_recover: raise RuntimeError('BBC 启动失败')
                     recoveries+=1
                     res=_ai_recover(record,batch_ref,first_num,recovery.RecoveryContext(
@@ -526,7 +546,7 @@ def main():
                             local_retries+=1
                             record(batch_ref,first_num,"network_retry",{"attempt":local_retries})
                             continue
-                    if recoveries>=args.max_recoveries:
+                    if not args.ai_unlimited and recoveries>=args.max_recoveries:
                         record(batch_ref,first_num,'ai_recover_fail',{'event':event,'reason':'exceeded max_recoveries'})
                         raise RuntimeError(f'BBC 异常 {event} 且已达最大 AI 恢复次数')
                     recoveries+=1

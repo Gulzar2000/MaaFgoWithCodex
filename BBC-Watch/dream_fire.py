@@ -11,7 +11,7 @@ BASE_H = 720
 
 # Calibrated 1280x720 ROIs from CN MuMu screenshots and confirmed post-unlock screens.
 ROI_CLOSE_DETAIL = (0, 0, 100, 80)
-ROI_DETAIL_NAME = (900, 0, 380, 95)
+ROI_DETAIL_NAME = (514, 0, 766, 95)
 ROI_TAB_STATUS = (490, 95, 185, 70)
 ROI_DETAIL_BOND = (740, 435, 210, 110)
 ROI_DETAIL_UNLOCK_BTN = (1040, 575, 200, 90)

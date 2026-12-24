@@ -6,6 +6,7 @@ import _shared
 _shared.ensure()
 from bbc_shared.paths import find_adb_exe
 from maa_paths import ROOT as p, RESOURCES
+from bbc_shared.planner import is_manual_normal_equip
 from items import tea_mode
 import dream_fire
 sys.path[:0]=[str(p/'agent'),str(p/'agent/custom')]
@@ -47,6 +48,9 @@ def prepare(path):
     data=f.fetch_share_data(str(path.resolve()))[0]
     a.expected=a._build_expected(data)
     a.empty_slots=data.get('empty',[])
+    a.manual_normal_slots={
+        int(row[0])-1 for row in data.get('manual',[]) if is_manual_normal_equip(row[2])
+    }
     for i in a.empty_slots:
         e=a.expected[i]
         if not 0<=i<6 or e['kind']!='LOCAL' or e['grand_svt'] or e['equip_id']:
@@ -68,16 +72,22 @@ def prepare(path):
             raise ValueError((path.name,e['slot']+1,e['equip_id'],e.get('equip_status')))
     return a
 
-def verify(a):
+class NormalEquipMismatch(RuntimeError):
+    pass
+
+
+def verify(a, *, check_equips=True):
     if not a._on_formation_confirm_page(): raise RuntimeError('未识别到队伍确认页')
     layout=a._detect_slots_stable()
     if not layout or a._first_mismatch(layout) is not None: raise RuntimeError('从者不一致')
+    if not check_equips:
+        return
     for i in a.empty_slots:
         if not a._wait_for_empty_equip_slot(i): raise RuntimeError(f'槽位 {i+1} 未卸下礼装')
     for e in a.expected:
         if e['kind']=='LOCAL' and not e['grand_svt'] and e['equip_id']:
             if not a._equip_matches_slot_stable(e['slot'],e['equip_id'])[0]:
-                raise RuntimeError('普通礼装未通过复核 '+str(e['slot']+1))
+                raise NormalEquipMismatch('普通礼装未通过复核 '+str(e['slot']+1))
 
 def main():
     mode,path=sys.argv[1],Path(sys.argv[2])
@@ -149,13 +159,13 @@ def main():
             return replace(self)
         f.AutoFormationFromChaldea._replace_equips=replace_with_empty
         layout=a._detect_slots_stable()
-        # In multi-grand raids, a fully specified auxiliary grand can be
-        # selected by Maa. Keep manual slots (including the carry) pinned.
+        # A specified reward CE lets the editor verify an auxiliary Grand.
+        # Preserve manually equipped carriers in their existing slots.
         def pinned(e):
             if e['kind']=='SUPPORT': return True
             if not e['grand_svt']: return False
             editor=a.grands.get(e['slot'])
-            return not (editor and editor.targets[0] and editor.targets[2])
+            return e['slot'] in a.manual_normal_slots or not (editor and editor.targets[2])
         if not layout or any(pinned(e) and not a._matches(e,layout[e['slot']]) for e in a.expected):
             raise RuntimeError('请先手动设置正确的冠位和助战位置')
         f.AutoFormationFromChaldea._try_clear_formation=lambda self:'skipped'
@@ -163,16 +173,31 @@ def main():
         config={node:{'attach':{'resource_package':'cn','chaldea_import_source':str(path.resolve()),'auto_equip':True,
             'equip_missing_policy':'skip','use_support_substitution':False},'next':[],'on_error':[]}}
         if not task.post_task(node,config).wait().succeeded: raise RuntimeError('编队失败')
-    if mode!='grand': verify(a)
+    if mode!='grand':
+        verify(a,check_equips=mode!='form' or not a.grands)
+    grand_changed=False
     for slot,editor in a.grands.items():
         layout=a._detect_slots_stable()
         if not layout or not a._matches(a.expected[slot],layout[slot]):
             raise RuntimeError('冠位从者位置不符')
-        editor.run(slot,change=mode!='verify')
+        if editor.run(slot,change=mode!='verify'):
+            grand_changed=True
     if mode=='grand':
         if not a.grands: raise RuntimeError('没有指定自有冠位礼装')
         return
-    if a.grands: verify(a)
+    if a.grands:
+        try:
+            verify(a)
+        except NormalEquipMismatch:
+            if mode!='form' or not grand_changed:
+                raise
+            # A Grand slot may have held the ordinary CE during the first pass.
+            print('冠位换装后重试一次尚未匹配的普通礼装',flush=True)
+            if not task.post_task(node,config).wait().succeeded:
+                raise RuntimeError('普通礼装重试失败')
+            verify(a)
+            for slot,editor in a.grands.items():
+                editor.run(slot,change=False)
     desired=tea_mode(json.loads(path.read_text(encoding='utf8'))['tea'])
     config={tea.CONFIG_NODE:{'attach':{'use_teapot':desired}}}
     if not task.post_task('原生战斗-校验茶壶',config).wait().succeeded:

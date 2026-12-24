@@ -44,6 +44,8 @@ def template(key):
 
 
 def match(im, key, tolerance=7):
+    if key == 'result_text':
+        return match(im, 'done', tolerance) or match(im, 'qp_done', tolerance)
     delta = ImageChops.difference(im.crop(BOX[key]), template(key))
     return max(ImageStat.Stat(delta).mean) <= tolerance
 
@@ -58,7 +60,7 @@ def frame():
     return normalize(o.frame())
 
 
-def wait(*keys, seconds=8):
+def wait(*keys, seconds=8, alternate=()):
     end = time.monotonic() + seconds
     while True:
         try:
@@ -69,6 +71,8 @@ def wait(*keys, seconds=8):
             time.sleep(.35)
             continue
         if all(match(im, k) for k in keys):
+            return im
+        if alternate and all(match(im, k) for k in alternate):
             return im
         if time.monotonic() >= end:
             require(im, *keys)
@@ -141,18 +145,26 @@ class Session:
         wait(*CONFIRM)
         record('burn_pending', None)
         self.tap(840, 628, *CONFIRM)
-        wait('confirm', 'done', 'ok', seconds=35)
+        self.wait_result()
         record('burn_complete', None)
-        self.tap(640, 628, 'confirm', 'done', 'ok')
+        self.tap(640, 628, *RESULT)
         wait(*LIST, 'grey', 'disabled', seconds=20)
         self.tap(99, 42, *LIST, 'grey', 'disabled')
         wait('workshop', 'link', 'close', seconds=20)
         self.tap(99, 42, 'workshop', 'link', 'close', delay=2)
 
+    def wait_result(self):
+        im = wait(*RESULT, seconds=35, alternate=QP_LIMIT)
+        if not all(match(im, key) for key in RESULT):
+            self.tap(927, 560, *QP_LIMIT)
+            wait(*RESULT, seconds=35)
+
 
 LIST = ('shop', 'tab', 'mode', 'grid', 'close')
 SELECTED = (*LIST, 'plain', 'red', 'decide', 'bottom')
 CONFIRM = ('confirm', 'prompt', 'sell', 'question', 'dimtab')
+RESULT = ('confirm', 'result_text', 'ok')
+QP_LIMIT = ('confirm', 'dimtab', 'qp_limit', 'qp_warning', 'qp_ok')
 
 
 def overflow(im):

@@ -13,7 +13,7 @@ def dispatch(msg, port, token):
         return {"tools": [dict(name="game", description="操作一次并返回最新截图和状态。observe 仅重新截图。坐标 1280×720。",
             inputSchema=dict(type="object", additionalProperties=False,
                 properties=dict(action=dict(type="string", enum=["observe","tap","swipe","long_press","back",
-                    "wait","restart_game","stop_bbc","dismiss_bbc","run_reenter","run_form","resume_bbc"]),
+                    "wait","restart_game","stop_bbc","dismiss_bbc","run_reenter","run_form","verify_form","resume_bbc"]),
                     quest_status=dict(type="string",enum=["unknown","visible","in_progress","ready_to_run","gone"]),
                     reason=dict(type="string"),
                     **{k:dict(type="integer") for k in ("x","y","x2","y2","duration_ms","seconds")}),

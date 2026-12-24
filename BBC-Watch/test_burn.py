@@ -31,7 +31,13 @@ class BurnTests(unittest.TestCase):
         self.replay(False)
         self.replay(True)
 
-    def replay(self, filtered, real=False):
+    def test_qp_limit(self):
+        self.replay(False, qp=True)
+        for missing in burn.QP_LIMIT:
+            with self.assertRaises(burn.BurnError):
+                burn.require(screen(*(k for k in burn.QP_LIMIT if k != missing)), *burn.QP_LIMIT)
+
+    def replay(self, filtered, real=False, qp=False):
         scenes = {
             'full': ('full','enter'),
             'filtered': (*burn.LIST,'grey','disabled','active'),
@@ -47,6 +53,11 @@ class BurnTests(unittest.TestCase):
             'shop','allsel2','bulk','result','after','return2']
         expected = [(345,474)] + ([(981,128),(222,634),(1052,634)] if filtered else []) + [
             (1154,672),(840,628),(640,628),(99,42),(99,42)]
+        if qp:
+            scenes['qp'] = burn.QP_LIMIT
+            scenes['result'] = ('confirm', 'qp_done', 'ok')
+            steps.insert(steps.index('result'), 'qp')
+            expected.insert(expected.index((640,628)), (927,560))
         def frame():
             if real:
                 with Image.open(Path('debug')/(steps[0]+'.png')) as im:

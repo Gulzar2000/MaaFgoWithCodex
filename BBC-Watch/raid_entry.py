@@ -48,7 +48,8 @@ def load(path):
                 exit=[read('exit-'+str(i)) for i in range(3)],confirm=[],
                 support=[read('support-0')],
                 raid={key:np.array(read('raid-'+key)) for key in
-                      ('map','title','node','enemy','cards','portrait','name','back','header','header_support')})
+                      ('map','title','node','enemy','cards','portrait','name','back','header','header_support','cards_alt')
+                      if key!='cards_alt' or (path/'raid-cards_alt.png').is_file()})
 
 def target(frame,step,refs):
     im=np.asarray(frame)
@@ -72,8 +73,10 @@ def target(frame,step,refs):
                 return x+55,y+27
     elif step=='support':
         if not locate((742,0,932,60),'header_support',.9): return
-        scores=cv2.matchTemplate(im[140:522,157:279],refs['cards'],cv2.TM_CCOEFF_NORMED)
-        for i in np.flatnonzero(scores.max(axis=1)>.91):
-            y=int(i)+140
-            if locate((35,y+3,150,y+76),'portrait',.88) and locate((338,y+40,415,y+72),'name',.9):
-                return 403,y+56
+        for key in ('cards','cards_alt'):
+            if key not in refs: continue
+            scores=cv2.matchTemplate(im[140:522,157:279],refs[key],cv2.TM_CCOEFF_NORMED)
+            for i in np.flatnonzero(scores.max(axis=1)>.91):
+                y=int(i)+140
+                if locate((35,y+3,150,y+76),'portrait',.88) and locate((338,y+34,415,y+72),'name',.9):
+                    return 403,y+56

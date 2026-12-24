@@ -9,7 +9,8 @@ COLUMNS=('normal','bond','reward')
 CENTERS=(390,640,890)
 MARKS={'popup':(466,95),'choose':(1058,278),'commit':(1090,648),'edit':(525,618),
        'filtered':(925,114),'reset':(118,614),'apply':(955,614),
-       'normal':(659,2),'reward':(659,2)}
+       'normal':(659,2),'reward':(659,2),
+       'ce_detail_title':(1111,63),'ce_detail_info':(813,117)}
 
 def match(area,template):
     if any(x<y for x,y in zip(area.shape,template.shape)): return -1,None
@@ -160,10 +161,30 @@ class Editor:
             time.sleep(.9)
         raise RuntimeError('当前礼装筛选下未找到 '+str(self.targets[i]))
 
+    def open_popup(self,slot):
+        for _ in range(5):
+            if not self.a._on_formation_confirm_page():
+                raise RuntimeError('需要队伍确认页')
+            self.click(*self.a._equip_slot_center(slot))
+            deadline=time.monotonic()+5
+            while time.monotonic()<deadline:
+                im=self.a._shot()
+                if self.marked(im,'popup'):
+                    return im
+                # Tapping the confirmation card during the bond CE slide
+                # opens its details instead of the three-slot editor.
+                if self.marked(im,'ce_detail_title') and self.marked(im,'ce_detail_info'):
+                    self.click(38,42,page='ce_detail_info')
+                    time.sleep(.9)
+                    break
+                time.sleep(.3)
+            else:
+                if not self.a._on_formation_confirm_page():
+                    break
+        raise RuntimeError('未能打开三槽冠位礼装界面')
+
     def run(self,slot,change=True):
-        if not self.a._on_formation_confirm_page(): raise RuntimeError('需要队伍确认页')
-        self.click(*self.a._equip_slot_center(slot))
-        original=self.read('popup')
+        original=self.open_popup(slot)
         changed=False
         for i in (0,2):
             t=self.targets[i]
@@ -187,7 +208,7 @@ class Editor:
             self.click(440,560)
             if not self.a._on_formation_confirm_page(): raise RuntimeError('关闭礼装弹窗失败')
             print('冠位礼装无需更改',self.targets)
-            return
+            return False
         self.click(838,560)
         # This coordinate is also Start on a different page. Require both edit markers.
         for _ in range(2):
@@ -197,3 +218,4 @@ class Editor:
         if not self.a._on_formation_confirm_page(): raise RuntimeError('未回到队伍确认页')
         self.run(slot,change=False)
         print('冠位礼装已核对',self.targets)
+        return True

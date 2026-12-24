@@ -23,7 +23,7 @@ KEYWORDS = (
 )
 VALID_ACTIONS = frozenset({
     'observe', 'tap', 'long_press', 'swipe', 'back', 'wait', 'restart_game', 'stop_bbc',
-    'dismiss_bbc', 'run_reenter', 'run_form', 'resume_bbc', 'done', 'abort',
+    'dismiss_bbc', 'run_reenter', 'run_form', 'verify_form', 'resume_bbc', 'done', 'abort',
 })
 VALID_QUEST_STATUSES = frozenset({
     'unknown', 'in_progress', 'visible', 'gone', 'ready_to_run',
@@ -37,7 +37,8 @@ RECOVERY_PROMPT = """你是 FGO 国服 + BBchannel(BBC) 值守恢复代理。请
 - mode=schedule 时仅回到原关卡入口所在地图并确认名称难度后返回 visible + done，不进本，忽略下方其他目标。
 - 让既定任务（目标关卡 `quest_hint`，剩余次数 `remaining_runs`）恢复继续：
   - 若 `expect_bbc_running=true`，恢复到目标关卡战斗或回到可出击状态后用 `resume_bbc` 拉起 BBC，确认运行中后返回 `done`；
-  - 若 `expect_bbc_running=false`，使游戏回到目标关卡「队伍确认页」后返回 `done`。
+  - 若 trigger_event=form_failed，必须完成 target_batch 的编队。按位置核对从者和礼装，empty 为从 0 开始的普通空槽。manual 中“其它五星”保留手动礼装，冠位从者普通礼装为空字符串时卸下普通槽，保留固定羁绊槽。COST 超限或礼装冲突先在编辑页解决，检查新上场冠位自动带回的旧礼装。取消编辑返回旧队不算完成。可直接调整或用 run_form，最后在队伍确认页调用 verify_form，依据返回错误继续修正。仅当 formation_verified=true 时返回 ready_to_run + done。禁止开战。
+  - 其他 expect_bbc_running=false 情形回到目标关卡「队伍确认页」后返回 done。
 
 可用动作（可按当前画面自由组合）：
 - 游戏交互：`tap`（点击 x,y）、`long_press`（长按 x,y，可配 `duration_ms`）、`swipe`（x,y 滑到 x2,y2）、`back`（安卓返回键）、`wait`（等待秒数 `seconds`）、`restart_game`（强退并重启 FGO）。
@@ -200,16 +201,16 @@ def _validate_decision(obj) -> dict:
 
 class Budget:
     def __init__(self, limit):
-        if not 1 <= limit <= 100:
+        if limit is not None and not 1 <= limit <= 100:
             raise ValueError("AI 任务上限为 1～100")
         self.limit = limit
         self.used = 0
 
     def take(self, log, provider: str = 'codex'):
-        if self.used >= self.limit:
+        if self.limit is not None and self.used >= self.limit:
             raise RuntimeError("本次值守 AI 任务额度已用完")
         self.used += 1
-        log(f"{provider_label(provider)} 独立恢复任务 {self.used}/{self.limit}")
+        log(f"{provider_label(provider)} 独立恢复任务 {self.used}/{self.limit or '不限'}")
 
 
 class RecoveryAdapter:
@@ -323,6 +324,23 @@ class RecoveryAdapter:
         cmd = ctx.bridge_cmd or [str(BASE / 'runtime/python/python.exe'), '-B', '-X', 'utf8', str(BASE / 'maa_bridge.py')]
         subprocess.run(cmd + ['form', str(ctx.batch_path), o.SERIAL], cwd=BASE, check=True, timeout=300)
         return '已重新完成自动编队'
+
+    def verify_form(self, ctx):
+        import bbc
+        import observer as o
+        if not ctx.batch_path or not ctx.batch_obj or not ctx.bridge_cmd:
+            raise RuntimeError('缺少编队复核参数')
+        if json.loads(ctx.batch_path.read_text(encoding='utf8')) != ctx.batch_obj:
+            raise RuntimeError('批次文件变化')
+        if bbc.state()[0] != 'idle' or not o.foreground():
+            raise RuntimeError('需 BBC 空闲且游戏在前台')
+        result = subprocess.run(ctx.bridge_cmd + ['verify', str(ctx.batch_path), o.SERIAL],
+                                cwd=BASE, timeout=150, capture_output=True,
+                                encoding='utf8', errors='replace')
+        if result.returncode:
+            raise RuntimeError('编队复核失败 ' + result.stderr.strip().split('\n')[-1][:240])
+        ctx.check()
+        return '目标批次编队复核通过'
 
     def resume_bbc(self, ctx: RecoveryContext, count: int | None) -> int:
         import bbc
@@ -492,6 +510,12 @@ class RecoveryRunner:
             msg = self.adapter.run_reenter(self.ctx)
             self.reentered = True
             return msg, remaining_runs, bbc_resumed
+        if act == 'verify_form':
+            if self.ctx.event != 'form_failed':
+                raise RuntimeError('仅编队恢复可复核')
+            msg = self.adapter.verify_form(self.ctx)
+            self.formation_verified = True
+            return msg, remaining_runs, bbc_resumed
         if act == 'run_form':
             msg = self.adapter.run_form(self.ctx)
             return msg, remaining_runs, bbc_resumed
@@ -512,6 +536,7 @@ class RecoveryRunner:
         import raid
         self.lesson = ""
         self.steps = 0
+        self.formation_verified = False
         self.started_bbc = False
         self.restarted = False
         self.reentered = False
@@ -611,6 +636,9 @@ class RecoveryRunner:
                 'last_action_result': last_action_result,
                 'recent_history': history[-5:],
             }
+            if self.ctx.event == 'form_failed':
+                payload['target_batch'] = self.ctx.batch_obj
+                payload['formation_verified'] = self.formation_verified
             if self.client is None:
                 if not self.ctx.quest_hint.strip():
                     raise RuntimeError("请先提供原关卡名称和难度")
@@ -641,6 +669,8 @@ class RecoveryRunner:
                 )
 
             act = decision['action']
+            if act not in ('observe','wait','done'):
+                self.formation_verified = False
             if act == 'abort':
                 self._log_trace({'step': step, 'decision': decision, 'result': 'aborted'})
                 return self._result(
@@ -655,6 +685,10 @@ class RecoveryRunner:
                 )
 
             if act == 'done':
+                if self.ctx.event == 'form_failed' and (
+                    not self.formation_verified or decision['quest_status'] != 'ready_to_run'
+                ):
+                    raise RuntimeError('目标批次编队尚未通过 verify_form')
                 if decision["quest_status"] == "unknown" or not self.ctx.quest_hint.strip():
                     raise RuntimeError("缺少原关卡信息或尚未确认目标，等待人工核对")
                 if self.restarted and self.ctx.route_refs and self.ctx.route_refs.get("quest") and not self.reentered:

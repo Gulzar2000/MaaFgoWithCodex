@@ -126,6 +126,21 @@ class FakeClock:
 
 
 class RecoveryTests(unittest.TestCase):
+    def test_form_recovery_requires_verified_batch(self):
+        verify = _decision('verify_form', quest_status='ready_to_run')
+        done = _decision('done', quest_status='ready_to_run')
+        for actions,expected in [([done],False),([verify,done],True),
+                                 ([verify,_decision('tap',x=20,y=20),done],False)]:
+            with self.subTest(actions=actions), tempfile.TemporaryDirectory() as d:
+                adapter=FakeAdapter(on_confirm=True,bbc_states=[('idle','',42)])
+                adapter.verify_form=lambda ctx: 'verified'
+                ctx=recovery.RecoveryContext(mode='chain',event='form_failed',
+                    detail='timeout',quest_hint='tree',expect_bbc_running=False,
+                    batch_obj={'names':['target']})
+                result=recovery.RecoveryRunner(ctx,adapter=adapter,
+                    client=FakeClient(actions),log_root=Path(d)).run()
+                self.assertEqual(result.recovered,expected,result.reason)
+
     def test_long_press_and_back_actions(self):
         with tempfile.TemporaryDirectory() as d:
             adapter = FakeAdapter(bbc_states=[('running', '', 42)], remaining=3)
@@ -313,6 +328,12 @@ class RecoveryTests(unittest.TestCase):
                         self.assertEqual(base64.b64decode(response["content"][1]["data"]),pic.read_bytes())
                     start.assert_called_once()
                 finally: session.close()
+
+    def test_unlimited_recovery_budget(self):
+        budget=recovery.Budget(None)
+        for _ in range(120):
+            budget.take(lambda _:None)
+        self.assertEqual(budget.used,120)
 
     def test_session_permissions_and_budget(self):
         from recovery_session import CodexSession
