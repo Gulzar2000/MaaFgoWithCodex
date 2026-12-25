@@ -103,7 +103,7 @@ class UnifiedTests(unittest.TestCase):
               patch.object(rotation.items,"set_fire"),patch.object(rotation.subprocess,"run"),
               patch.object(bbc,"lock"),patch.object(bbc,"state",return_value=("idle","",42)),
               patch.object(observer,"foreground",return_value=True),
-              patch.object(route,"load"),patch.object(route,"advance") as advance,
+              patch.object(route,"load"),patch.object(route,'return_to_support'),patch.object(route,"advance") as advance,
               patch.object(bbc,"execute",return_value=0) as control,
               patch("builtins.input",return_value="CHAIN"),redirect_stdout(StringIO())):
             rotation.main()

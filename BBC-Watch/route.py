@@ -83,12 +83,66 @@ def matches(im,step,refs,offset=0):
             # Keep the complete name and numeral across both crops. AP color,
             # inventory, animated reward and clear counter can change.
             delta=delta.crop((0,0,ref.width,39 if i==0 else 31))
-        if max(ImageStat.Stat(delta).mean)>5: return False
+        if max(ImageStat.Stat(delta).mean)>5:
+            if step=='loot':
+                # Semi-transparent loot header/button backgrounds vary by quest.
+                import cv2,numpy as np
+                g_frame=cv2.cvtColor(np.asarray(frame.crop(rect)),cv2.COLOR_RGB2GRAY)
+                g_ref=cv2.cvtColor(np.asarray(ref),cv2.COLOR_RGB2GRAY)
+                score=float(cv2.matchTemplate(g_frame,g_ref,cv2.TM_CCOEFF_NORMED)[0,0])
+                if score>=0.85:
+                    continue
+            return False
         # A different Roman numeral can occupy only a few pixels.
         if step in ('quest','confirm') and sum(delta.convert('L').histogram()[65:])>22: return False
     return True
 
+def _bgr(im):
+    import numpy as np
+    return np.asarray(normalize_pil(im,(1280,720))[0])[:,:,::-1]
+
+def temporary_support(im,refs):
+    from bbc_shared.cn_profile import first_support_button
+    if not support_page(normalized(im),refs): return None
+    button=first_support_button(_bgr(im))
+    if button:
+        # Tap the portrait, not the button that opens Grand details.
+        return (92,round((button[1]+42)*524/720))
+
+def return_to_support(batch,refs,check=lambda:None):
+    from bbc_shared.cn_profile import support_badges
+    from catalog import slot_centre
+    slots=[i for i,sid in enumerate(batch['ids'],1) if not sid]
+    if len(slots)!=1: raise RuntimeError('计划助战位置不唯一')
+    for _ in range(2):
+        check()
+        im=o.frame()
+        if not formation(im) or support_badges(_bgr(im))!=slots:
+            raise RuntimeError('编队确认页或助战位置不符，禁止启动 BBC')
+        time.sleep(.3)
+    x,y=infer_viewport_pil(im).map_point(*slot_centre(slots[0]),1280,720)
+    refill.guard()
+    check()
+    o.adb(f'shell:input tap {x} {y}')
+    until=time.monotonic()+16
+    hits=0
+    while time.monotonic()<until:
+        time.sleep(.4)
+        check()
+        try:
+            hits=hits+1 if support_page(normalized(o.frame()),refs) else 0
+        except BlankFrame:
+            hits=0
+        if hits==2:
+            refill.guard()
+            check()
+            print('已返回助战页，交给 BBC 按当前设置选择正式助战。',flush=True)
+            return
+    raise RuntimeError('未确认返回助战选择页，禁止启动 BBC')
+
 def target(im,step,refs):
+    if step=='support' and refs.get('bbc_support'):
+        return temporary_support(im,refs)
     if 'raid' in refs and step in ('quest','support'):
         import raid_entry
         return raid_entry.target(normalized(im),step,refs['raid'])
@@ -170,7 +224,7 @@ def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=Fals
     budget=budget if budget is not None else refill.Budget()
     if budget.pending: raise RuntimeError('上次补体结果不明')
     if budget.remaining and record is None: raise ValueError('缺少补体记录')
-    if start not in ('loot','exit','quest'): raise ValueError(start)
+    if start not in ('loot','exit','quest','support'): raise ValueError(start)
     declined=False
     for step in list(STEPS)[list(STEPS).index(start):]:
         until=time.monotonic()+25
@@ -202,7 +256,7 @@ def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=Fals
                     import bbc
                     burn.clean(bbc.state()[2],record)
                     try:
-                        return advance(refs,budget,record,start='quest',stop_before_confirm=stop_before_confirm)
+                        return advance(refs,budget,record,start='quest',stop_before_confirm=stop_before_confirm,check=check)
                     except Exception as exc:
                         raise burn.BurnError(f'变还后未能重进原关：{exc}') from exc
             if step=='confirm' and not refs[step] and support_page(norm,refs):
@@ -231,7 +285,7 @@ def advance(refs,budget=None,record=None,*,start='loot',stop_before_confirm=Fals
                         o.adb(f'shell:input tap {x} {y}')
                         time.sleep(1.5)
                     continue
-            if step=='support' and not selected and support_page(norm,refs):
+            if step=='support' and not refs.get('bbc_support') and not selected and support_page(norm,refs):
                 time.sleep(.6)
                 fresh=o.frame()
                 try:

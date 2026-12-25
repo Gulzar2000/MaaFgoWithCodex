@@ -54,3 +54,98 @@ class LiveLogTests(unittest.TestCase):
                 p.complete()
                 p.finish(True)
                 self.assertEqual(p.done,10)
+
+    def test_pause_cancel_resume_and_closed(self):
+        import threading
+        rows=[]
+        p=live_log.Progress('test',10,rows.append,allow_pause=True)
+        self.assertEqual(p.pause_state,'running')
+        p.begin('第 1 批',10,10)
+        self.assertEqual(rows[-1]['pause_state'],'running')
+
+        p.handle_command('pause')
+        self.assertTrue(p.pause_requested())
+        self.assertEqual(p.pause_state,'pending')
+        self.assertEqual(rows[-1]['pause_state'],'pending')
+
+        p.handle_command('cancel_pause')
+        self.assertFalse(p.pause_requested())
+        self.assertEqual(p.pause_state,'running')
+        self.assertEqual(rows[-1]['pause_state'],'running')
+
+        p.handle_command('pause')
+        p.enter_pause('测试暂停')
+        self.assertEqual(p.pause_state,'paused')
+        self.assertEqual(rows[-1]['pause_state'],'paused')
+
+        checks=iter([(False,'游戏未在前台'),(True,'')])
+        errors=[]
+        def waiter():
+            try:
+                p.wait_resume(on_resume_check=lambda: next(checks))
+            except BaseException as exc:
+                errors.append(exc)
+        t=threading.Thread(target=waiter)
+        t.start()
+        p.handle_command('resume')
+        t.join(timeout=1.5)
+        self.assertTrue(t.is_alive())
+        self.assertEqual(p.pause_state,'paused')
+        self.assertTrue(rows[-1]['error'])
+        self.assertIn('游戏未在前台',rows[-1]['line'])
+
+        p.handle_command('resume')
+        t.join(timeout=2.0)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(errors,[])
+        self.assertEqual(p.pause_state,'running')
+
+        p.enter_pause('再次暂停')
+        p.handle_command('closed')
+        with self.assertRaisesRegex(RuntimeError,'窗口已关闭'):
+            p.wait_resume()
+
+    def test_elapsed_and_eta_tracking(self):
+        rows=[]
+        fake_now=[100.0]
+        with patch.object(live_log.time,'monotonic',side_effect=lambda: fake_now[0]):
+            p=live_log.Progress('test',2333,rows.append,allow_pause=True,target_runs=10)
+            p.begin('第 1 批',10,10)
+            self.assertEqual(rows[-1]['target_runs'],10)
+            self.assertEqual(rows[-1]['session_done'],0)
+            self.assertTrue(rows[-1]['timer_running'])
+
+            fake_now[0]=160.0
+            p.remaining(9)
+            self.assertEqual(rows[-1]['session_done'],1)
+            self.assertEqual(rows[-1]['elapsed_sec'],60.0)
+
+            # Pausing freezes active elapsed time.
+            fake_now[0]=170.0
+            p.enter_pause('暂停中')
+            self.assertFalse(rows[-1]['timer_running'])
+            self.assertEqual(rows[-1]['elapsed_sec'],70.0)
+
+            fake_now[0]=270.0  # 100s spent paused should not count
+            p.handle_command('resume')
+            p.wait_resume()
+            self.assertTrue(rows[-1]['timer_running'])
+            self.assertEqual(rows[-1]['elapsed_sec'],70.0)
+
+            fake_now[0]=330.0
+            p.complete()
+            self.assertEqual(rows[-1]['session_done'],10)
+            self.assertEqual(rows[-1]['elapsed_sec'],130.0)
+            p.finish(True)
+            self.assertFalse(rows[-1]['timer_running'])
+
+        # sync_attached must not count already-completed runs as session_done
+        rows2=[]
+        p2=live_log.Progress('attach',2333,rows2.append,allow_pause=True,target_runs=431)
+        p2.begin('第 3 批',140,69)
+        p2.sync_attached(63,425)
+        self.assertEqual(rows2[-1]['session_done'],0)
+        self.assertEqual(rows2[-1]['target_runs'],425)
+        p2.remaining(62)
+        self.assertEqual(rows2[-1]['session_done'],1)
+        self.assertEqual(rows2[-1]['target_runs'],425)

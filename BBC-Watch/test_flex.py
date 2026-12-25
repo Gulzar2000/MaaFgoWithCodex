@@ -60,6 +60,7 @@ class FlexTests(unittest.TestCase):
                   patch.object(rotation.subprocess,'run'),patch.object(rotation.items,'set_fire'),
                   patch.object(bbc,'lock'),patch.object(bbc,'state',return_value=('idle','',42)),
                   patch.object(bbc.o,'foreground',return_value=True),patch.object(route,'load'),
+                  patch.object(route,'return_to_support',side_effect=lambda *a:events.append('support')),
                   patch.object(route,'advance',side_effect=lambda *a,**kw:events.append('route')),
                   patch.object(bbc,'execute',side_effect=execute),patch('builtins.input',return_value='CHAIN'),
                   patch.object(flex,'Sync') as sync,
@@ -68,4 +69,4 @@ class FlexTests(unittest.TestCase):
                 sync.return_value.servants=self.people
                 sync.return_value.apply.side_effect=lambda n,p:events.append(p[flex.THIRD])
                 rotation.main()
-                self.assertEqual(events,['甲','run','dismiss','乙','route','run'])
+                self.assertEqual(events,['甲','run','dismiss','乙','route','support','run'])

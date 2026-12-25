@@ -81,11 +81,11 @@ def open_file(bbc, h, path):
 
 
 class Sync:
-    def __init__(self, bbc, directory):
+    def __init__(self, bbc, directory, *, attach=False):
         self.bbc = bbc
         state, _, self.h = bbc.state()
-        if state!='idle':
-            raise RuntimeError('需要 BBC 空闲')
+        if state!='idle' and not (attach and state=='running' and bbc.is_tcp_handle(self.h)):
+            raise RuntimeError('需要 BBC 空闲或正在接管 TCP 战斗')
         o = bbc.o
         self.tcp = isinstance(self.h, str) and self.h.startswith('tcp://')
         if self.tcp:

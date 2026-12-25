@@ -22,6 +22,39 @@ class ReentryTests(unittest.TestCase):
         self.header=dialog('header')
         self.row=dialog('header','blue')
 
+    def test_temporary_portrait(self):
+        im=Image.linear_gradient('L').resize((1280,720)).convert('RGB')
+        refs={'bbc_support':True,'raid':{}}
+        with patch.object(route,'support_page',return_value=True), patch(
+                'bbc_shared.cn_profile.first_support_button',return_value=(1134,235)):
+            self.assertEqual(route.target(im,'support',refs),(92,202))
+
+    def test_return_to_third_support(self):
+        self.frame.return_value=Image.linear_gradient('L').resize((1280,720)).convert('RGB')
+        with patch.object(route,'formation',return_value=True), patch(
+                'bbc_shared.cn_profile.support_badges',return_value=[3]), patch.object(
+                route,'support_page',side_effect=[True,False,True,True]):
+            route.return_to_support({'ids':['1','2','','4','5','6']},{})
+        self.adb.assert_called_once_with('shell:input tap 534 298')
+        self.assertEqual(self.frame.call_count,6)
+
+    def test_wrong_support_stops(self):
+        self.frame.return_value=Image.linear_gradient('L').resize((1280,720)).convert('RGB')
+        with patch.object(route,'formation',return_value=True), patch(
+                'bbc_shared.cn_profile.support_badges',side_effect=[[3],[2]]):
+            with self.assertRaises(RuntimeError):
+                route.return_to_support({'ids':['1','2','','4','5','6']},{})
+        self.adb.assert_not_called()
+
+    def test_return_timeout(self):
+        self.frame.return_value=Image.linear_gradient('L').resize((1280,720)).convert('RGB')
+        with patch.object(route,'formation',return_value=True), patch(
+                'bbc_shared.cn_profile.support_badges',return_value=[3]), patch.object(
+                route.time,'monotonic',side_effect=[0,17]):
+            with self.assertRaisesRegex(RuntimeError,'未确认返回'):
+                route.return_to_support({'ids':['1','2','','4','5','6']},{})
+        self.adb.assert_called_once()
+
     def test_once(self):
         self.frame.side_effect=[self.header,self.row,self.row,modal(),modal()]
         budget=refill.Budget(2)
@@ -138,3 +171,22 @@ class ReentryTests(unittest.TestCase):
         report=rotation.doctor(rotation.BASE/'data/example.csv')
         self.assertIn('Python',report)
         self.assertIn('RESOURCES',report)
+
+    def test_loot_grayscale_ncc_tolerates_background_shift(self):
+        from PIL import ImageDraw
+        base=Image.new('RGB',(932,524),(20,30,45))
+        draw=ImageDraw.Draw(base)
+        for rect in route.STEPS['loot'][0]:
+            l,t,r,b=rect
+            draw.rectangle((l+8,t+6,r-8,b-6),fill=(240,240,240))
+            draw.rectangle((l+20,t+12,l+60,b-12),fill=(30,30,30))
+            draw.rectangle((l+80,t+12,l+130,b-12),fill=(30,30,30))
+        refs={'loot':[base.crop(rect) for rect in route.STEPS['loot'][0]]}
+        # Shift background brightness/tint so RGB mean diff > 5 while text structure matches.
+        shifted=base.point(lambda p:min(255,max(0,int(p*0.85)+22)))
+        self.assertTrue(route.matches(shifted,'loot',refs))
+        # Unrelated image must still be rejected.
+        import numpy as np
+        rng=np.random.default_rng(7)
+        noise=Image.fromarray(rng.integers(0,255,(524,932,3),dtype=np.uint8))
+        self.assertFalse(route.matches(noise,'loot',refs))

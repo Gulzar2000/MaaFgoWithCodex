@@ -360,7 +360,7 @@ def wait(h, timeout):
     raise TimeoutError('等待超时，BBC 可能仍在运行，不要重复启动')
 
 
-def _tcp_wait_with_monitor(h, timeout, still_limit=180, progress_limit=600, detect_full=False, on_count=None):
+def _tcp_wait_with_monitor(h, timeout, still_limit=180, progress_limit=600, detect_full=False, on_count=None, pause_requested=None):
     from watch import Batch, capture
     batch = Batch()
     end = time.monotonic() + timeout
@@ -368,6 +368,7 @@ def _tcp_wait_with_monitor(h, timeout, still_limit=180, progress_limit=600, dete
     began = False
     halted_since = None
     last_adb = -10.0
+    pause_armed_at = None
     while time.monotonic() < end:
         try:
             s, body, current, status, _, popups = _tcp_snapshot()
@@ -394,6 +395,30 @@ def _tcp_wait_with_monitor(h, timeout, still_limit=180, progress_limit=600, dete
             halted_since = None
             live_log.remaining(counter)
             if on_count: on_count(counter)
+            if pause_requested and pause_requested():
+                if pause_armed_at is None and type(counter) is int:
+                    pause_armed_at = counter
+                elif pause_armed_at is not None and type(counter) is int and counter < pause_armed_at:
+                    if counter > 0:
+                        try:
+                            tcp_call('stop_battle')
+                        except (OSError, BBCError) as exc:
+                            report('halt', f'请求暂停停止 BBC 失败: {exc}', current)
+                            return 2, 'halt', str(exc)
+                        stop_end = time.monotonic() + 10.0
+                        while time.monotonic() < stop_end:
+                            try:
+                                _, _, _, st_after, _, p_after = _tcp_snapshot()
+                            except (OSError, BBCError):
+                                break
+                            _tcp_dismiss_single_buttons(p_after)
+                            if not st_after.get('device_running'):
+                                break
+                            time.sleep(0.3)
+                        report('user_paused', f'剩余 {counter} 局', current)
+                        return 2, 'user_paused', f'剩余 {counter} 局'
+            else:
+                pause_armed_at = None
             event = batch.observe('running', h, counter, now, progress_limit)
             im = None
             if now - last_adb >= _ADB_MONITOR_INTERVAL:
@@ -442,15 +467,34 @@ def _tcp_wait_with_monitor(h, timeout, still_limit=180, progress_limit=600, dete
     raise TimeoutError('等待超时，BBC 可能仍在运行，不要重复启动')
 
 
-def wait_with_monitor(h, timeout, still_limit=180, progress_limit=600, detect_full=False, on_count=None):
+def wait_with_monitor(h, timeout, still_limit=180, progress_limit=600, detect_full=False, on_count=None, pause_requested=None):
     if is_tcp_handle(h):
-        return _tcp_wait_with_monitor(h, timeout, still_limit=still_limit, progress_limit=progress_limit, detect_full=detect_full, on_count=on_count)
+        return _tcp_wait_with_monitor(h, timeout, still_limit=still_limit, progress_limit=progress_limit, detect_full=detect_full, on_count=on_count, pause_requested=pause_requested)
     from watch import Batch, capture
     batch = Batch()
     end = time.monotonic() + timeout
+    pause_armed_at = None
     while time.monotonic() < end:
         s, body, current, _, counter = bounded_check()
         now = time.monotonic()
+        if s == 'running' and current == h:
+            if pause_requested and pause_requested():
+                if pause_armed_at is None and type(counter) is int:
+                    pause_armed_at = counter
+                elif pause_armed_at is not None and type(counter) is int and counter < pause_armed_at:
+                    if counter > 0:
+                        execute('stop')
+                        stop_end = time.monotonic() + 10.0
+                        while time.monotonic() < stop_end:
+                            st_after, _, _ = state()
+                            if st_after != 'running':
+                                break
+                            time.sleep(0.3)
+                        dismiss_stop_dialog()
+                        report('user_paused', f'剩余 {counter} 局', current)
+                        return 2, 'user_paused', f'剩余 {counter} 局'
+            else:
+                pause_armed_at = None
         event = batch.observe(s, current, counter, now, progress_limit)
         if current and current != h and not event:
             event = 'replaced'

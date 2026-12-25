@@ -227,7 +227,7 @@ def main():
     bbc.add_transport_args(p)
     args=p.parse_args()
     if args.attach_running and (args.action!='chain' or not args.ai_recover or args.resume_loot or
-            args.flex_third or args.count is not None or args.completed_through is not None or args.verify_initial):
+            args.count is not None or args.verify_initial):
         p.error('接管运行中战斗需要普通 chain --ai-recover')
     if args.completed_through is not None or args.raid_formation or args.verify_initial:
         if args.action!='chain' or args.resume_loot or args.count is not None:
@@ -354,7 +354,7 @@ def main():
         if args.raid_formation:
             selected=batches[args.batch-1:args.through]
             for row in selected:
-                if row['ids'][:2]!=b['ids'][:2] or row['manual'][:2]!=b['manual'][:2] or row['ids'][1]:
+                if row['ids'][:2]!=b['ids'][:2] or row['manual'][:2]!=b['manual'][:2] or '' not in row['ids'][:2]:
                     raise ValueError('固定主攻或助战发生变化')
                 slots=row['team']['onFieldSvts']+row['team']['backupSvts']
                 for pos,name,ce,grand,form in row['manual'][2:]:
@@ -375,7 +375,7 @@ def main():
             segments[0]['count']-=delta
         if args.flex_third:
             import flex
-            sync=flex.Sync(bbc,directory)
+            sync=flex.Sync(bbc,directory,attach=True) if args.attach_running else flex.Sync(bbc,directory)
             pages=flex.profiles(sync.original,sync.servants,selected,raid=args.raid_formation)
             print('BBC 将按批同步第三位',[page[flex.THIRD] for page in pages],'原策略备份',sync.directory/'original.json')
         subprocess.run(bridge+['check',str(directory)],cwd=BASE,check=True,timeout=180)
@@ -417,7 +417,30 @@ def main():
             if stop and Path(stop).exists():
                 raise RuntimeError('已在安全边界停止，请核对历史记录。')
 
+        refs['bbc_support']=True
+        dismissed_by_pause=False
+        def _wait_user_resume(batch_ref,num,remaining_left,detail,*,boundary=False):
+            extra={'remaining':remaining_left}
+            if boundary: extra['boundary']='after_batch'
+            record(batch_ref,num,'user_paused',extra)
+            panel.enter_pause(detail)
+            def on_resume_check():
+                s,body,cur=state()
+                if s!='idle':
+                    return False,f'BBC 当前为 {s}（{body or "非空闲"}），请先确保 BBC 空闲且无弹窗'
+                if bbc.is_tcp_handle(cur):
+                    try:
+                        _,_,_,st_now,_,_=bbc._tcp_snapshot()
+                        bbc._check_tcp_device(st_now)
+                    except Exception as exc:
+                        return False,str(exc)
+                if not o.foreground():
+                    return False,'请先将游戏窗口切回前台，停在 BBC 点开始可直接接手的界面'
+                return True,''
+            panel.wait_resume(check=check_stop,on_resume_check=on_resume_check)
+            record(batch_ref,num,'user_resumed',extra)
         def run_segment(seg_idx,seg):
+            nonlocal dismissed_by_pause
             first,last_num=seg['first_batch_num'],seg['last_batch_num']
             label=str(first) if first==last_num else f'{first}–{last_num}'
             end=batches[last_num-1]['end'] if args.count is None else sum(counts[:seg_idx+1])
@@ -425,11 +448,17 @@ def main():
             if seg_idx:
                 panel.show('正在重进关卡')
             if args.flex_third and seg_idx==0:
-                sync.apply(args.batch,pages[0])
+                if args.attach_running:
+                    if sync.current[flex.THIRD]!=pages[0][flex.THIRD]:
+                        raise RuntimeError('运行中的 BBC 第三位与接管计划不一致')
+                else:
+                    sync.apply(args.batch,pages[0])
             if seg_idx>0:
                 prev_seg=segments[seg_idx-1]
                 if args.resume_loot and seg_idx==1:
                     record(args.batch,counts[0],'resume_loot')
+                elif dismissed_by_pause:
+                    dismissed_by_pause=False
                 elif execute('dismiss')!=0:
                     if not args.ai_recover or not bbc.dismiss_stop_dialog():
                         raise RuntimeError('无法关闭 BBC 完成弹窗')
@@ -439,7 +468,7 @@ def main():
                 def log_refill(event,left):
                     record(prev_seg['batch_nums'],prev_seg['last_batch_num'],event,{'remaining':left})
                 try:
-                    route.advance(refs,budget,log_refill,sell_unlocked=args.sell_unlocked)
+                    route.advance(refs,budget,log_refill,sell_unlocked=args.sell_unlocked,check=check_stop)
                 except Exception as exc:
                     import burn
                     if isinstance(exc,burn.BurnError) or not args.ai_recover: raise
@@ -478,7 +507,7 @@ def main():
                     type(live_count)!=int or not 1<=live_count<=seg['count']):
                     raise RuntimeError('当前战斗或局数不匹配，禁止接管')
                 record(batch_ref,first_num,'ai_attached',{'remaining':live_count})
-                panel.remaining(live_count)
+                panel.sync_attached(live_count, live_count+sum(s['count'] for s in segments[1:]))
                 print('AI 恢复已启用，接管当前批次剩余',live_count,'局',flush=True)
             try:
                 if not attaching:
@@ -500,9 +529,12 @@ def main():
                 if not bbc.is_tcp_handle(state()[2]) or bbc.tcp_call('get_settings')['apple_type'] not in ('gold','silver','blue','copper'):
                     raise RuntimeError('需确认 TCP 和苹果类型')
             if not attaching:
+                if seg_idx>0:
+                    panel.show('返回助战页，由 BBC 选择正式助战')
+                    route.return_to_support(seg['batch'],refs,check_stop)
                 items.set_fire(bbc,seg['batch'],seg['bbc_grants'])
                 record(batch_ref,seg['count'],'pending')
-            if not (args.ai_recover or args.sell_unlocked):
+            if not (args.ai_recover or args.sell_unlocked or panel.allow_pause):
                 if execute('run',seg['count'],43200)!=0: raise RuntimeError('BBC 未正常结束，禁止自动重跑')
             else:
                 import recovery
@@ -533,9 +565,27 @@ def main():
                     _,_,cur_h=state()
                     if args.ai_recover and (not cur_h or cur_h!=original_handle):
                         raise RuntimeError("BBC 实例变化，请人工核对")
-                    rc,event,body=bbc.wait_with_monitor(cur_h,43200,still_limit=args.still,progress_limit=args.progress,detect_full=args.sell_unlocked,on_count=observe_count if args.ai_recover else None)
+                    rc,event,body=bbc.wait_with_monitor(
+                        cur_h,43200,still_limit=args.still,progress_limit=args.progress,
+                        detect_full=args.sell_unlocked,
+                        on_count=observe_count if (args.ai_recover or panel.allow_pause) else None,
+                        pause_requested=panel.pause_requested if panel.allow_pause else None,
+                    )
                     if rc==0: break
                     check_stop()
+                    if event=='user_paused':
+                        while True:
+                            _wait_user_resume(
+                                batch_ref,first_num,remaining,
+                                f'第 {label} 批剩余 {remaining} 局 · 操作完成后回到 BBC 点开始可直接接手的界面，点击「继续刷本」',
+                            )
+                            original_handle=state()[2]
+                            if execute('start',remaining,43200)==0:
+                                launch_count=remaining
+                                local_retries=0
+                                break
+                            panel.show('BBC 启动失败，保持暂停','请确认当前画面与 BBC 状态后再次点击「继续刷本」',error=True)
+                        continue
                     if args.raid_formation and event=='halt' and '从者羁绊满级大于等于10级' in body:
                         if remaining!=1 or not seg['batch']['levels']:
                             raise RuntimeError('非预期羁绊达标，请核对实际已完成局数')
@@ -548,6 +598,7 @@ def main():
                         import burn
                         def verify():
                             subprocess.run(bridge+['verify',str(path),o.SERIAL],cwd=BASE,check=True,timeout=120)
+                            route.return_to_support(seg['batch'],refs,check_stop)
                         remaining=launch_count=burn.resume(cur_h,refs,budget,seg_log_refill,min(launch_count,remaining+1),verify)
                         continue
                     if not args.ai_recover: raise RuntimeError(f'BBC 停止 {event}')
@@ -576,10 +627,21 @@ def main():
                         observe_count(res.remaining_runs)
                         launch_count=remaining
             record(batch_ref,seg['count'],'complete')
+            if panel.pause_requested() and seg_idx+1<len(segments):
+                if execute('dismiss')!=0:
+                    if not args.ai_recover or not bbc.dismiss_stop_dialog():
+                        raise RuntimeError('无法关闭 BBC 完成弹窗')
+                dismissed_by_pause=True
+                _wait_user_resume(
+                    batch_ref,last_num,0,
+                    f'第 {label} 批已完成 · 操作完成后回到战利品页或地图界面，点击「继续刷本」进入下一批',
+                    boundary=True,
+                )
             return Step.NEXT
         total=batches[-1]['end'] if args.count is None else sum(counts)
+        planned_runs=sum(seg['count'] for seg in segments[1 if args.resume_loot else 0:])
         title=args.route+(' · AI 恢复'+('不限次' if args.ai_unlimited else '已启用') if args.ai_recover else '')
-        with live_log.window(title,total) as panel:
+        with live_log.window(title,total,allow_pause=True,target_runs=planned_runs) as panel:
             dispatch(segments,1 if args.resume_loot else 0,run_segment,check_stop)
             panel.finish(True)
         return

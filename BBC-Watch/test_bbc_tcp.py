@@ -366,6 +366,40 @@ class BbcTcpIntegrationTests(unittest.TestCase):
         out = rotation.doctor(Path('data/example.csv'))
         self.assertIn(f'BBC TCP {self.srv.host}:{self.srv.port}: 可用', out)
 
+    def test_wait_with_monitor_pause_after_battle(self):
+        h = bbc.tcp_handle()
+        # Case 1: armed at 5, drops to 4 -> stops BBC and returns user_paused
+        self.srv.popups.clear()
+        self.srv.device_running = True
+        self.srv.run_times = 5
+        def drop_to_4(srv: MockBBCServer):
+            time.sleep(0.35)
+            with srv.lock:
+                srv.run_times = 4
+        threading.Thread(target=drop_to_4, args=(self.srv,), daemon=True).start()
+        rc, ev, body = bbc.wait_with_monitor(h, 5, pause_requested=lambda: True)
+        self.assertEqual((rc, ev, body), (2, 'user_paused', '剩余 4 局'))
+        self.assertFalse(self.srv.device_running)
+
+        # Case 2: armed at 1, drops to 0 and finishes -> completes normally
+        self.srv.popups.clear()
+        self.srv.device_running = True
+        self.srv.run_times = 1
+        def finish_from_1(srv: MockBBCServer):
+            time.sleep(0.25)
+            with srv.lock:
+                srv.run_times = 0
+                srv.popups.append({
+                    'id': 'ok-last',
+                    'title': '脚本停止！',
+                    'message': '页面0任务结束！\n已完成设定次数脚本任务！',
+                    'type': 'showinfo',
+                })
+                srv.device_running = False
+        threading.Thread(target=finish_from_1, args=(self.srv,), daemon=True).start()
+        rc, ev, _ = bbc.wait_with_monitor(h, 5, pause_requested=lambda: True)
+        self.assertEqual((rc, ev), (0, 'complete'))
+
 
 if __name__ == '__main__':
     unittest.main()

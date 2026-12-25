@@ -17,6 +17,19 @@ import route
 import watch
 
 
+class EquipPositionTests(unittest.TestCase):
+    def test_one_based_error_protects_other_slots(self):
+        error = recovery.equip_error("普通礼装未通过复核：从左数第5位（从1开始），瓦尔基里")
+        self.assertEqual(error['position_from_left'], 5)
+        with patch.object(route, 'formation', return_value=True):
+            recovery.guard_equip_slot(None, dict(x=944, y=474), error)
+            with self.assertRaisesRegex(RuntimeError, '拦截第6位'):
+                recovery.guard_equip_slot(None, dict(x=1150, y=473), error)
+        with patch.object(route, 'formation', return_value=False):
+            recovery.guard_equip_slot(None, dict(x=1150, y=473), error)
+        self.assertIsNone(recovery.equip_error('其他错误 5'))
+
+
 def _decision(action, *, x=None, y=None, x2=None, y2=None, duration_ms=None, seconds=None,
               quest_status='in_progress', reason='test', screen_summary='screen', next_step='next'):
     return {
@@ -419,7 +432,7 @@ class RecoveryTests(unittest.TestCase):
                  patch('bbc.read_remaining_count', return_value=2), patch('watch.capture',return_value=None), \
                  patch('observer.foreground', return_value=True), \
                  patch.object(route, 'load', return_value={}), \
-                 patch.object(route, 'advance') as nav, \
+                 patch.object(route,'return_to_support'),patch.object(route, 'advance') as nav, \
                  patch('bbc.execute', return_value=0) as exe, \
                  patch('recovery.recover', return_value=ok_res) as rec, \
                  patch('builtins.input', return_value='CHAIN'), \

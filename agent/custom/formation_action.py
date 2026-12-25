@@ -2386,6 +2386,26 @@ class AutoFormationFromChaldea(CustomAction):
                 return "failed"
         return "not_found"
 
+    def _match_equip_list_card(self, image, template):
+        full = self._match_template(image, template)
+        if full is None or not 0.87 <= full[0] < EQUIP_LIST_THRESHOLD:
+            return full
+        # A level label can overlap the top of the 147x56 inventory strip.
+        # Require the same card to win independently without the edges.
+        if template.shape[:2] != (56, 147) or full[1][1] < 360 * self.sy:
+            return full
+        inner = self._match_template(
+            image, template, crop=(10 / 147, 6 / 56, 137 / 147, 50 / 56)
+        )
+        if (inner is None or inner[0] < 0.93
+                or abs(inner[1][0] - full[1][0]) > 2 * self.sx
+                or abs(inner[1][1] - full[1][1]) > 2 * self.sy):
+            return full
+        mfaalog.diagnostic(
+            f"[自动编队] 仓库礼装同位置复核 {full[1]} 全图={full[0]:.4f} 内部={inner[0]:.4f}"
+        )
+        return inner[0], full[1]
+
     def _find_equip_in_still_list(self, template, equip_name, round_index):
         """仅在礼装列表停止滚动后返回可点击的匹配结果。
 
@@ -2394,9 +2414,9 @@ class AutoFormationFromChaldea(CustomAction):
         """
         moving = False
         for check_index in range(EQUIP_MATCH_STABILITY_MAX_CHECKS):
-            first = self._match_template(self._shot(), template)
+            first = self._match_equip_list_card(self._shot(), template)
             time.sleep(EQUIP_MATCH_STABILITY_INTERVAL_SECONDS)
-            second = self._match_template(self._shot(), template)
+            second = self._match_equip_list_card(self._shot(), template)
             first_hit = first is not None and first[0] >= EQUIP_LIST_THRESHOLD
             second_hit = second is not None and second[0] >= EQUIP_LIST_THRESHOLD
             if not first_hit and not second_hit:

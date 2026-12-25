@@ -47,6 +47,7 @@ def prepare(path):
     a._init_paths()
     data=f.fetch_share_data(str(path.resolve()))[0]
     a.expected=a._build_expected(data)
+    a.slot_names=data.get('names',[])
     a.empty_slots=data.get('empty',[])
     a.manual_normal_slots={
         int(row[0])-1 for row in data.get('manual',[]) if is_manual_normal_equip(row[2])
@@ -87,7 +88,15 @@ def verify(a, *, check_equips=True):
     for e in a.expected:
         if e['kind']=='LOCAL' and not e['grand_svt'] and e['equip_id']:
             if not a._equip_matches_slot_stable(e['slot'],e['equip_id'])[0]:
-                raise NormalEquipMismatch('普通礼装未通过复核 '+str(e['slot']+1))
+                i=e['slot']
+                name=a.slot_names[i] if i<len(a.slot_names) else str(e['svt_id'])
+                ce=a._get_equip_info(e['equip_id']) or {}
+                limit='满破' if e.get('equip_limit_break') else '不限满破'
+                raise NormalEquipMismatch(
+                    f"普通礼装未通过复核：从左数第{i+1}位（从1开始），{name}，"
+                    f"目标「{ce.get('name','未知')}」ID {e['equip_id']}，要求{limit}。"
+                    f"请检查第{i+1}位礼装槽，禁止将位置再加一。"
+                )
 
 def main():
     mode,path=sys.argv[1],Path(sys.argv[2])

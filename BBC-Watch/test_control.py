@@ -47,7 +47,7 @@ class ControlTests(unittest.TestCase):
             self.assertEqual(a['team']['backupSvts'][0]['equip1']['id'],9407850)
             self.assertTrue(rotation.compatible(a,b))
             self.assertFalse(rotation.compatible(a,dict(b,manual=[])))
-            with patch.object(rotation.items,'set_fire'),patch.object(rotation,'BASE',Path(d)),patch.object(rotation.subprocess,'run'),patch.object(bbc,'lock'),patch.object(bbc,'state',return_value=('idle','',42)),patch.object(bbc.o,'foreground',return_value=True),patch.object(route,'load'),patch.object(route,'advance') as nav,patch.object(bbc,'execute',return_value=0) as run,patch('builtins.input',return_value='CHAIN'),patch.object(sys,'argv',['rotation','chain','--csv',str(path),'--route','test','--batch','1','--through','2','--count','2']):
+            with patch.object(rotation.items,'set_fire'),patch.object(rotation,'BASE',Path(d)),patch.object(rotation.subprocess,'run'),patch.object(bbc,'lock'),patch.object(bbc,'state',return_value=('idle','',42)),patch.object(bbc.o,'foreground',return_value=True),patch.object(route,'load'),patch.object(route,'return_to_support'),patch.object(route,'advance') as nav,patch.object(bbc,'execute',return_value=0) as run,patch('builtins.input',return_value='CHAIN'),patch.object(sys,'argv',['rotation','chain','--csv',str(path),'--route','test','--batch','1','--through','2','--count','2']):
                 rotation.main()
                 self.assertEqual([x.args for x in run.call_args_list],[('run',2,43200),('dismiss',),('run',2,43200)])
                 nav.assert_called_once()
@@ -92,7 +92,7 @@ class ControlTests(unittest.TestCase):
                         else:
                             svt,sid,g,m_lv=b6_name,b6_id,'',''
                         out.writerow([s,e,i,svt,sid,'检查报告 · 满破',g,'','',m_lv])
-            with patch.object(rotation.items,'set_fire') as sf,patch.object(rotation,'BASE',Path(d)),patch.object(rotation.subprocess,'run') as subrun,patch.object(bbc,'lock'),patch.object(bbc,'state',return_value=('idle','',42)),patch.object(bbc.o,'foreground',return_value=True),patch.object(route,'load'),patch.object(route,'advance') as nav,patch.object(bbc,'execute',return_value=0) as run,patch('builtins.input',return_value='CHAIN'),patch.object(sys,'argv',['rotation','chain','--csv',str(path),'--route','test','--batch','1','--through','4','--dream-budget','2']):
+            with patch.object(rotation.items,'set_fire') as sf,patch.object(rotation,'BASE',Path(d)),patch.object(rotation.subprocess,'run') as subrun,patch.object(bbc,'lock'),patch.object(bbc,'state',return_value=('idle','',42)),patch.object(bbc.o,'foreground',return_value=True),patch.object(route,'load'),patch.object(route,'return_to_support'),patch.object(route,'advance') as nav,patch.object(bbc,'execute',return_value=0) as run,patch('builtins.input',return_value='CHAIN'),patch.object(sys,'argv',['rotation','chain','--csv',str(path),'--route','test','--batch','1','--through','4','--dream-budget','2']):
                 rotation.main()
                 # Batches 1+2 merged -> 4 runs; Batch 3 -> 2 runs (post_feed Lv.11); Batch 4 -> 2 runs
                 self.assertEqual([x.args for x in run.call_args_list],[('run',4,43200),('dismiss',),('run',2,43200),('dismiss',),('run',2,43200)])

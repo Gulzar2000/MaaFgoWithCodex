@@ -4,12 +4,34 @@ import datetime
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 from recovery_session import RecoverySession, create_session
 import time
 
 BASE = Path(__file__).resolve().parent
+def equip_error(message):
+    found = re.search(r'普通礼装未通过复核：从左数第([1-6])位', message)
+    if found:
+        from catalog import equip_box
+        slot = int(found[1])
+        x,y,w,h = equip_box(slot)
+        return dict(position_from_left=slot, center=[x+w//2,y+h//2], detail=message)
+
+
+def guard_equip_slot(frame, decision, error):
+    from catalog import equip_box
+    import route
+    if not route.formation(frame):
+        return
+    for slot in range(1,7):
+        x,y,w,h = equip_box(slot)
+        if (x <= decision['x'] < x+w and y <= decision['y'] < y+h
+                and slot != error['position_from_left']):
+            raise RuntimeError(f"已拦截第{slot}位礼装操作。{error['detail']}")
+
+
 VALID_PROVIDERS = ('codex', 'agy')
 _RAW_PROVIDER = os.environ.get('BBC_AI_PROVIDER', 'codex').strip().lower() or 'codex'
 DEFAULT_PROVIDER = _RAW_PROVIDER if _RAW_PROVIDER in VALID_PROVIDERS else 'codex'
@@ -37,7 +59,7 @@ RECOVERY_PROMPT = """你是 FGO 国服 + BBchannel(BBC) 值守恢复代理。请
 - mode=schedule 时仅回到原关卡入口所在地图并确认名称难度后返回 visible + done，不进本，忽略下方其他目标。
 - 让既定任务（目标关卡 `quest_hint`，剩余次数 `remaining_runs`）恢复继续：
   - 若 `expect_bbc_running=true`，恢复到目标关卡战斗或回到可出击状态后用 `resume_bbc` 拉起 BBC，确认运行中后返回 `done`；
-  - 若 trigger_event=form_failed，必须完成 target_batch 的编队。按位置核对从者和礼装，empty 为从 0 开始的普通空槽。manual 中“其它五星”保留手动礼装，冠位从者普通礼装为空字符串时卸下普通槽，保留固定羁绊槽。COST 超限或礼装冲突先在编辑页解决，检查新上场冠位自动带回的旧礼装。取消编辑返回旧队不算完成。可直接调整或用 run_form，最后在队伍确认页调用 verify_form，依据返回错误继续修正。仅当 formation_verified=true 时返回 ready_to_run + done。禁止开战。
+  - 若 trigger_event=form_failed，必须完成 target_batch 的编队。先调用 verify_form。报错中的第几位和 manual 均从左侧第1位开始，禁止再加一。只修正 equip_error 指明的礼装槽，修正后重新 verify_form。仅 empty 为从 0 开始的普通空槽。manual 中“其它五星”保留手动礼装，冠位从者普通礼装为空字符串时卸下普通槽，保留固定羁绊槽。COST 超限或礼装冲突先在编辑页解决，检查新上场冠位自动带回的旧礼装。取消编辑返回旧队不算完成。可直接调整或用 run_form，最后在队伍确认页调用 verify_form，依据返回错误继续修正。仅当 formation_verified=true 时返回 ready_to_run + done。禁止开战。
   - 其他 expect_bbc_running=false 情形回到目标关卡「队伍确认页」后返回 done。
 
 可用动作（可按当前画面自由组合）：
@@ -322,7 +344,10 @@ class RecoveryAdapter:
         if bbc.state()[0] != 'idle':
             raise RuntimeError('BBC 未空闲，无法自动编队')
         cmd = ctx.bridge_cmd or [str(BASE / 'runtime/python/python.exe'), '-B', '-X', 'utf8', str(BASE / 'maa_bridge.py')]
-        subprocess.run(cmd + ['form', str(ctx.batch_path), o.SERIAL], cwd=BASE, check=True, timeout=300)
+        result = subprocess.run(cmd + ['form', str(ctx.batch_path), o.SERIAL], cwd=BASE,
+                                timeout=300, stderr=subprocess.PIPE, encoding='utf8', errors='replace')
+        if result.returncode:
+            raise RuntimeError('自动编队失败 ' + result.stderr.strip().split('\n')[-1][:240])
         return '已重新完成自动编队'
 
     def verify_form(self, ctx):
@@ -364,6 +389,10 @@ class RecoveryAdapter:
             raise ValueError(f'剩余次数越界: {runs}')
         runs = int(runs)
         if ctx.batch_obj is not None and ctx.bbc_grants is not None:
+            if ctx.route_refs and ctx.route_refs.get('bbc_support'):
+                import route
+                if route.formation(o.frame()):
+                    route.return_to_support(ctx.batch_obj,ctx.route_refs,ctx.check)
             items.set_fire(bbc, ctx.batch_obj, ctx.bbc_grants)
         ctx.check()
         if ctx.handle is not None and bbc.state()[2]!=ctx.handle:
@@ -402,6 +431,7 @@ class RecoveryRunner:
         stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S-%f')
         self.trace_dir = (log_root or (BASE / 'logs')) / f'recovery-{stamp}'
         self.trace_dir.mkdir(parents=True, exist_ok=True)
+        self.equip_error = None
         self.trace_path = self.trace_dir / 'trace.jsonl'
 
     def _log_trace(self, entry: dict) -> None:
@@ -638,6 +668,8 @@ class RecoveryRunner:
             }
             if self.ctx.event == 'form_failed':
                 payload['target_batch'] = self.ctx.batch_obj
+                if self.equip_error:
+                    payload['equip_error'] = self.equip_error
                 payload['formation_verified'] = self.formation_verified
             if self.client is None:
                 if not self.ctx.quest_hint.strip():
@@ -742,6 +774,8 @@ class RecoveryRunner:
                         from watch import difference
                         if not fg or size!=screen_size or fresh is None or difference(im.convert("L").resize((128,72)),fresh.convert("L").resize((128,72)))>6:
                             raise RuntimeError("操作前画面变化，已刷新")
+                        if self.equip_error and act in ('tap','long_press'):
+                            guard_equip_slot(fresh, decision, self.equip_error)
                     self.ctx.check()
                     if act=="resume_bbc":
                         self.started_bbc = True
@@ -750,6 +784,8 @@ class RecoveryRunner:
                     )
                 except Exception as exc:
                     last_action_result = f'ERROR({type(exc).__name__}): {exc}'
+                if act in ('verify_form','run_form') and self.ctx.event=='form_failed':
+                    self.equip_error = equip_error(last_action_result)
 
             history.append({
                 'step': step,
