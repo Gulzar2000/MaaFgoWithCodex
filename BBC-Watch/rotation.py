@@ -195,6 +195,7 @@ def main():
     p.add_argument('action',choices=['plan','check','doctor','rehearse','inspect','form','run','teach','chain','dream','grand','reenter'])
     p.add_argument('--blue-budget',type=int,default=0,help='本次重进共允许使用的青铜果实数，不含 BBC 批内补体')
     p.add_argument('--copper-budget',type=int,default=0,help='重进赤铜果实总数，每个 10 AP')
+    p.add_argument('--any-apple-budget',type=int,default=0,help='重进果实总数（自动使用赤铜/青铜果实，不含圣晶石）')
     p.add_argument('--route')
     p.add_argument('--resume-loot',action='store_true',help='仅从起始批已完成、BBC 已空闲的战利品页继续，跳过起始批')
     p.add_argument('--attach-running',action='store_true',help='接管已核实的当前 TCP 战斗，仅监控首批剩余局数')
@@ -242,11 +243,16 @@ def main():
     if args.max_recoveries<1 or args.max_recoveries>20: p.error('--max-recoveries 需在 1..20')
     if args.resume_loot and (args.action!='chain' or args.dream_budget):
         p.error('战利品续接仅用于未配置梦火的 chain')
+    if args.any_apple_budget<0 or (args.any_apple_budget and (args.blue_budget or args.copper_budget or args.action not in ('chain','reenter'))):
+        p.error('仅 chain/reenter 可指定非负任意果实额度，不可混用蓝/赤铜果实预算')
     if args.copper_budget<0 or (args.copper_budget and (args.blue_budget or args.action not in ('chain','reenter'))):
         p.error('仅 chain/reenter 可指定非负赤铜果实额度，不可混用蓝苹果')
-    fruit='copper' if args.copper_budget else 'blue'
-    amount=args.copper_budget or args.blue_budget
-    fruit_name='赤铜果实' if args.copper_budget else '青铜果实'
+    if args.any_apple_budget:
+        fruit,amount,fruit_name='any_apple',args.any_apple_budget,'任意果实(不含圣晶石)'
+    elif args.copper_budget:
+        fruit,amount,fruit_name='copper',args.copper_budget,'赤铜果实'
+    else:
+        fruit,amount,fruit_name='blue',args.blue_budget,'青铜果实'
     if args.blue_budget<0 or (args.blue_budget and args.action not in ('chain','reenter')):
         p.error('蓝苹果预算仅用于 chain 或 reenter，且不得为负')
     if args.dream_budget and args.action!='chain': p.error('梦火预算仅用于 chain')

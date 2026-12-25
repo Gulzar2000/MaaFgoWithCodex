@@ -190,3 +190,23 @@ class ReentryTests(unittest.TestCase):
         rng=np.random.default_rng(7)
         noise=Image.fromarray(rng.integers(0,255,(524,932,3),dtype=np.uint8))
         self.assertFalse(route.matches(noise,'loot',refs))
+
+    def test_any_apple_multi_copper(self):
+        copper_multi=refill.template('copper').copy()
+        copper_multi.paste((80,80,80),(0,70,412,106))  # simulate '+40 / 消耗4个' bottom half
+        row=dialog('header')
+        row.paste(copper_multi,refill.POSITIONS['copper'])
+        self.assertFalse(refill.seen(row,'copper'))
+        self.assertTrue(refill.seen(row,'copper_any'))
+        confirm=dialog('quantity','decide')
+        confirm.paste(copper_multi,(319,116))
+        confirm.paste((255,255,255),(740,355,762,387))  # simulate digit != '1'
+        self.assertFalse(refill.seen(confirm,'copper_confirm'))
+        self.assertTrue(refill.seen(confirm,'copper_any_confirm','decide'))
+        self.frame.side_effect=[self.header,row,row,confirm,confirm]
+        budget=refill.Budget(1,kind='any_apple')
+        budget.refill(self.record)
+        budget.finish(self.record)
+        self.assertEqual(budget.remaining,0)
+        self.assertEqual(self.adb.call_args_list[1].args[0],'shell:input tap 374 497')
+        self.assertEqual([c.args for c in self.record.call_args_list],[('any_apple_pending',0),('any_apple_complete',0)])

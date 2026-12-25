@@ -25,6 +25,13 @@ def seen(im,*keys):
     except (BlankFrame,ValueError):
         return False
     for key in keys:
+        if key=='copper_any_confirm':
+            import cv2,numpy as np
+            ref=template('copper').crop((0,0,412,56))
+            score=cv2.matchTemplate(np.asarray(im.crop((312,109,742,233))),
+                np.asarray(ref),cv2.TM_CCOEFF_NORMED).max()
+            if score<.94: return False
+            continue
         if key=='copper_confirm':
             import cv2,numpy as np
             # Match the entire copper row (icon, name and +10) at the modal position.
@@ -32,7 +39,17 @@ def seen(im,*keys):
                 np.asarray(template('copper')),cv2.TM_CCOEFF_NORMED).max()
             if score<.94: return False
             continue
-        if key=='count_suffix':
+        if key=='copper_any':
+            ref=template('copper').crop((0,0,412,56))
+            x,y=POSITIONS['copper']
+        elif key=='count_suffix_any':
+            for q0,q1 in ((60,248),(276,305)):
+                ref=template('quantity').crop((q0,0,q1,34))
+                x,y=489+q0,353
+                delta=ImageChops.difference(im.crop((x,y,x+ref.width,y+ref.height)),ref)
+                if max(ImageStat.Stat(delta).mean)>5: return False
+            continue
+        elif key=='count_suffix':
             ref=template('quantity').crop((60,0,305,34))
             x,y=549,353
         else:
@@ -75,9 +92,33 @@ class Budget:
     kind:str='blue'
 
     def refill(self,record):
-        if self.pending or self.remaining<=0 or self.kind not in ('blue','copper'):
+        if self.pending or self.remaining<=0 or self.kind not in ('blue','copper','any_apple'):
             raise RuntimeError('重进果实预算不足、类型错误或前次补体尚未核实')
         im=checked('header')
+        if self.kind=='any_apple':
+            if not (seen(im,'blue') or seen(im,'copper_any')):
+                guard()
+                vp=infer_viewport_pil(im)
+                sx,sy1=vp.map_point(640,round(720*.71),1280,720)
+                _,sy2=vp.map_point(640,round(720*.21),1280,720)
+                o.adb(f'shell:input swipe {sx} {sy1} {sx} {sy2} 520')
+                time.sleep(1.2)
+                im=checked('header')
+            if seen(im,'copper_any'):
+                choice='copper_any'
+            elif seen(im,'blue'):
+                choice='blue'
+            else:
+                raise RuntimeError('未找到可用果实（青铜/赤铜），拒绝使用圣晶石')
+            act(checked('header',choice),374,497 if choice=='copper_any' else 350)
+            keys=(('copper_any_confirm','decide') if choice=='copper_any'
+                  else ('fruit','quantity','digit','question','decide'))
+            checked(*keys)
+            self.pending=True
+            self.remaining-=1
+            record('any_apple_pending',self.remaining)
+            act(checked(*keys),838,582)
+            return
         if not seen(im,self.kind):
             guard()
             vp=infer_viewport_pil(im)

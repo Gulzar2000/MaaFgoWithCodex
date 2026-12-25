@@ -459,6 +459,7 @@ def event_label(event):
         'dream_pending':'准备使用梦火', 'dream_complete':'梦火复核完成',
         'blue_pending':'准备使用青铜果实', 'blue_complete':'青铜果实补体完成',
         'copper_pending':'准备使用赤铜果实', 'copper_complete':'赤铜果实补体完成',
+        'any_apple_pending':'准备使用果实补体', 'any_apple_complete':'果实补体完成',
         'resume_loot':'从战利品页继续', 'bond_result':'羁绊结算完成',
         'user_paused':'已暂停（交由人工）', 'user_resumed':'人工恢复继续',
     }.get(event,event)
